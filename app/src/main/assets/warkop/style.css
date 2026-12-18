@@ -61,9 +61,48 @@ html, body {
   overflow: hidden;
 }
 
-.speech-bubble {
+.customer-float-hud {
   position: absolute;
   transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.patience-ring {
+  --p-deg: 360deg;
+  --p-col: #22c55e;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: conic-gradient(var(--p-col) var(--p-deg), rgba(15, 23, 42, 0.78) 0deg);
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 9px rgba(0, 0, 0, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+}
+
+.patience-ring.low {
+  animation: pulse 0.65s infinite;
+}
+
+.patience-ring-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: rgba(24, 14, 10, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.speech-bubble {
   background: rgba(255, 251, 235, 0.96);
   color: #1c1008;
   border: 2px solid #f59e0b;
@@ -409,7 +448,7 @@ html, body {
 }
 
 .pos-mid-right {
-  top: 52%;
+  top: 44%;
   transform: translateY(-50%);
   right: calc(var(--safe-right) + 10px);
 }
@@ -422,6 +461,11 @@ html, body {
 .pos-bottom-sprint {
   bottom: calc(var(--safe-bottom) + 16px);
   left: calc(var(--safe-left) + 140px);
+}
+
+.pos-bottom-jump {
+  bottom: calc(var(--safe-bottom) + 74px);
+  right: calc(var(--safe-right) + 12px);
 }
 
 .pos-bottom-right {
@@ -911,6 +955,45 @@ html, body {
 .kuota-opt-meta {
   font-size: 10.5px;
   color: #cbd5e1;
+}
+
+/* === LAPORAN AKHIR HARI (22:00 MALAM) === */
+.day-summary-card {
+  width: min(460px, 94vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.day-summary-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.day-summary-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.day-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.055);
+  font-size: 12px;
+}
+
+.day-summary-ach {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(246, 196, 105, 0.35);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #fef3c7;
 }
 
 /* === UKURAN TOMBOL KONTROL === */

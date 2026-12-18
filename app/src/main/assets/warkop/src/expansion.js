@@ -106,6 +106,18 @@ export const BOSS_SKILL_DEFINITIONS = [
   },
 ];
 
+export const SIDE_WARUNG_DEF = {
+  id: 'warung_samping',
+  name: 'Warung Samping (Sebelah Warkop)',
+  description: 'Beli ruko warung di sebelah warkop & upgrade levelnya agar setoran pasif terus naik!',
+  buyCost: 650000,
+  upgradeBaseCost: 380000,
+  costMultiplier: 1.32,
+  baseIncomePerCycle: 35000,
+  maxLevel: 20,
+  icon: '🏪',
+};
+
 export class ExpansionManager {
   constructor(saved = null) {
     this.branches = {};
@@ -116,7 +128,33 @@ export class ExpansionManager {
     for (const s of BOSS_SKILL_DEFINITIONS) {
       this.skills[s.id] = saved?.skills?.[s.id] ?? 0;
     }
+    this.sideWarungLevel = saved?.sideWarungLevel ?? 0;
     this.cycleTimer = saved?.cycleTimer ?? 22;
+  }
+
+  getSideWarungLevel() {
+    return this.sideWarungLevel ?? 0;
+  }
+
+  getSideWarungNextCost() {
+    const lvl = this.getSideWarungLevel();
+    if (lvl >= SIDE_WARUNG_DEF.maxLevel) return Infinity;
+    if (lvl === 0) return SIDE_WARUNG_DEF.buyCost;
+    return Math.round((SIDE_WARUNG_DEF.upgradeBaseCost * Math.pow(SIDE_WARUNG_DEF.costMultiplier, lvl - 1)) / 1000) * 1000;
+  }
+
+  upgradeSideWarung() {
+    if (this.sideWarungLevel >= SIDE_WARUNG_DEF.maxLevel) return false;
+    this.sideWarungLevel += 1;
+    return true;
+  }
+
+  getSideWarungIncome(shopLevel = 1) {
+    const lvl = this.getSideWarungLevel();
+    if (lvl <= 0) return 0;
+    const levelMult = 1 + Math.min(10, shopLevel * 0.01);
+    const tierMult = 1 + (lvl - 1) * 0.22;
+    return Math.round((SIDE_WARUNG_DEF.baseIncomePerCycle * lvl * tierMult * levelMult) / 500) * 500;
   }
 
   getBranchLevel(id) {
@@ -174,14 +212,16 @@ export class ExpansionManager {
   }
 
   update(dt, shopLevel = 1) {
-    const income = this.getCyclePassiveIncome(shopLevel);
-    if (income <= 0) return 0;
+    const branchIncome = this.getCyclePassiveIncome(shopLevel);
+    const sideWarungIncome = this.getSideWarungIncome(shopLevel);
+    const totalIncome = branchIncome + sideWarungIncome;
+    if (totalIncome <= 0) return { branchIncome: 0, sideWarungIncome: 0, totalIncome: 0 };
     this.cycleTimer -= dt;
     if (this.cycleTimer <= 0) {
       this.cycleTimer = 22;
-      return income;
+      return { branchIncome, sideWarungIncome, totalIncome };
     }
-    return 0;
+    return { branchIncome: 0, sideWarungIncome: 0, totalIncome: 0 };
   }
 
   // Efek gameplay dari Skill Pemilik Pro
@@ -217,6 +257,7 @@ export class ExpansionManager {
     return {
       branches: { ...this.branches },
       skills: { ...this.skills },
+      sideWarungLevel: this.sideWarungLevel,
       cycleTimer: this.cycleTimer,
     };
   }

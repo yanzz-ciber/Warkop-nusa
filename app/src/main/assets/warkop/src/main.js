@@ -7,7 +7,7 @@ import { InventoryManager } from './inventory.js';
 import { EconomyManager, formatRupiah } from './economy.js';
 import { UpgradeManager } from './upgrade.js';
 import { MissionManager, MAX_SHOP_LEVEL } from './mission.js';
-import { ExpansionManager, BRANCH_DEFINITIONS, BOSS_SKILL_DEFINITIONS } from './expansion.js';
+import { ExpansionManager, BRANCH_DEFINITIONS, BOSS_SKILL_DEFINITIONS, SIDE_WARUNG_DEF } from './expansion.js';
 import { SaveManager } from './save.js';
 import { WarkopWorld } from './world.js';
 import { PlayerController } from './player.js';
@@ -86,10 +86,11 @@ class WarkopGame {
   async start() {
     this._setLoadingProgress(18, 'Memuat data warkop dari perangkat...');
     await this.saveManager.init();
-    const saved = await this.saveManager.load();
+    const rawSaved = await this.saveManager.load();
+    const saved = rawSaved?.freshZeroV4 ? rawSaved : null;
 
-    if (saved?.settings) {
-      this.settings = { ...this.settings, ...saved.settings };
+    if (rawSaved?.settings) {
+      this.settings = { ...this.settings, ...rawSaved.settings };
     }
     this._syncAudioAndControlSettings();
     this.frameIntervalMs = 1000 / (this.settings.targetFps || 30);
@@ -105,9 +106,10 @@ class WarkopGame {
     this.expansion = new ExpansionManager(saved?.expansion);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0x7ec8f2, 26, 72);
+    this.scene.fog = new THREE.Fog(0x7ec8f2, 32, 95);
 
-    this.camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 110);
+    this.camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.12, 120);
+    this.scene.add(this.camera);
     this.renderer = null;
     try {
       this.renderer = new THREE.WebGLRenderer({
@@ -140,19 +142,22 @@ class WarkopGame {
     }
     this._resizeRenderer();
 
-    this._setLoadingProgress(62, 'Membangun Warkop 2 Lantai yang luas...');
-    this.world = new WarkopWorld(this.scene, this.upgradeManager);
+    this._setLoadingProgress(62, 'Membangun Warkop & Kawasan Desa 3D...');
+    this.world = new WarkopWorld(this.scene, this.upgradeManager, this.expansion);
     if (saved?.world) {
       this.world.day = saved.world.day ?? 1;
       this.world.timeOfDay = saved.world.timeOfDay ?? 7.0;
+      this.world.isRestTime = !!saved.world.isRestTime;
+      this.world.setShopOpen(saved.world.isShopOpen ?? true);
     }
     this.world.setQuality(this.settings.quality);
 
     this.player = new PlayerController(this.scene, saved?.playerSkin || 'barista_klasik');
+    this.player.attachFirstPersonToCamera(this.camera);
     this.cameraController = new CameraController(this.camera);
     this.cameraController.sensMult = Number(this.settings.camSens ?? 1.0);
 
-    this._setLoadingProgress(82, 'Menghadirkan tim kasir, dapur & 3 staf kebersihan...');
+    this._setLoadingProgress(82, 'Menyiapkan lingkungan & sistem pembeli...');
     this.customerManager = new CustomerManager(
       this.scene,
       this.world,
@@ -171,11 +176,8 @@ class WarkopGame {
       this.inventory,
       this.upgradeManager,
       this.customerManager,
-      saved?.employees
+      saved?.employees ?? []
     );
-    if (saved && !saved.starterStaffV3Granted) {
-      this.employeeManager.ensureStarterStaff();
-    }
 
     this.ui = new UIManager(this);
     this._setupTouchControls();
@@ -188,8 +190,11 @@ class WarkopGame {
 
     if (saved) {
       this.ui.showToast(`☕ Selamat datang kembali! Progres Hari ke-${this.world.day} dimuat.`);
+      if (this.world.isRestTime) {
+        this.openDaySummary();
+      }
     } else {
-      this.ui.showToast('☕ Modal awal Rp2.000.000 siap! Warkop 2 lantai, kuota & 3 staf kebersihan siap!');
+      this.ui.showToast('☕ Merintis dari nol! Modal Rp2.000.000 siap, layani pembeli & rekrut timmu!');
     }
 
     if (window.AndroidBridge?.onGameReady) {
@@ -343,7 +348,11 @@ class WarkopGame {
     };
     window.addEventListener('keydown', (e) => {
       keys.add(e.code);
-      if (e.code === 'KeyE' || e.code === 'Space') this.triggerPlayerInteract();
+      if (e.code === 'KeyE') this.triggerPlayerInteract();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.player.jump();
+      }
       if (e.code === 'ShiftLeft') this.player.isRunning = true;
       syncKeys();
     });
@@ -649,6 +658,49 @@ class WarkopGame {
           action: () => this.ui.openModal('market'),
         };
       }
+
+      const papan = this.world.stations.papan_buka;
+      if (papan && pPos.distanceTo(papan.pos) < 2.7) {
+        return {
+          available: true,
+          icon: this.world.isShopOpen ? '🔴' : '🟢',
+          label: this.world.isShopOpen ? 'Tutup Warung' : 'Buka Warung',
+          action: () => {
+            const nextOpen = !this.world.isShopOpen;
+            this.world.setShopOpen(nextOpen);
+            this.sfx.doorBell();
+            this.ui.showToast(
+              nextOpen
+                ? '🟢 Warung DIBUKA! Pembeli mulai berdatangan.'
+                : '🔴 Warung DITUTUP! Pembeli baru tidak masuk lagi.'
+            );
+            this.saveGame(false);
+          },
+        };
+      }
+
+      const sideSt = this.world.stations.warung_samping;
+      if (sideSt && pPos.distanceTo(sideSt.pos) < 3.4) {
+        const sLvl = this.expansion.getSideWarungLevel();
+        const sCost = this.expansion.getSideWarungNextCost();
+        const maxed = sLvl >= SIDE_WARUNG_DEF.maxLevel;
+        return {
+          available: true,
+          icon: '🏪',
+          label: maxed
+            ? 'Warung Samping (Max)'
+            : sLvl === 0
+              ? `Beli Warung (${formatRupiah(sCost)})`
+              : `Upgrade Lv.${sLvl + 1} (${formatRupiah(sCost)})`,
+          action: () => {
+            if (maxed) {
+              this.ui.showToast('🏪 Warung Samping sudah level maksimal!');
+            } else {
+              this.buySideWarung();
+            }
+          },
+        };
+      }
     }
 
     return { available: false };
@@ -765,6 +817,24 @@ class WarkopGame {
     }
   }
 
+  _rebuildWorldAndRelink() {
+    this.world.rebuildWarkop();
+    for (const c of this.customerManager.customers) {
+      if (c.table) {
+        const matched = this.world.tables.find((t) => t.id === c.table.id);
+        if (matched) {
+          matched.state = c.table.state;
+          matched.occupiedBy = c.id;
+          c.table = matched;
+          if (c.state === 'eating') {
+            this.world.setTableVisualState(matched, 'serving');
+          }
+        }
+      }
+    }
+    this.employeeManager.refreshHomePositions();
+  }
+
   buyUpgrade(id) {
     const cost = this.upgradeManager.getNextCost(id);
     if (!Number.isFinite(cost)) return;
@@ -775,7 +845,7 @@ class WarkopGame {
     }
     this.upgradeManager.upgrade(id);
     this.inventory.setMaxCapacity(this.upgradeManager.getMaxStockPerItem());
-    this.world.rebuildWarkop();
+    this._rebuildWorldAndRelink();
     this.mission.syncUpgrades(this.upgradeManager, this.employeeManager.employees.length);
     const leveled = this.mission.addXp(90);
     this.sfx.levelUp();
@@ -783,6 +853,73 @@ class WarkopGame {
     if (leveled) {
       this._handleLevelUp();
     }
+    this.saveGame(false);
+  }
+
+  buySideWarung() {
+    const lvl = this.expansion.getSideWarungLevel();
+    const cost = this.expansion.getSideWarungNextCost();
+    if (!Number.isFinite(cost)) return;
+    const actionLabel = lvl === 0 ? 'Beli Warung Samping' : `Upgrade Warung Samping Lv.${lvl + 1}`;
+    if (!this.economy.spend(cost, 'Warung Samping', actionLabel, 'upgrade')) {
+      this.ui.showToast('Saldo belum cukup untuk Warung Samping!');
+      return;
+    }
+    this.expansion.upgradeSideWarung();
+    const newLvl = this.expansion.getSideWarungLevel();
+    this._rebuildWorldAndRelink();
+    const leveled = this.mission.addXp(160);
+    this.sfx.levelUp();
+    this.ui.showToast(
+      newLvl === 1
+        ? '🏪 Warung Samping resmi dibeli! Penghasilan pasif bertambah!'
+        : `🏪 Warung Samping naik ke Lv.${newLvl}! Penghasilan pasif naik!`
+    );
+    if (leveled) this._handleLevelUp();
+    this.saveGame(false);
+  }
+
+  openDaySummary() {
+    const wages = this.employeeManager.getTotalDailyWages();
+    const elecDiscount = this.expansion.getElectricityDiscountFactor();
+    const elec = Math.round(this.upgradeManager.getDailyElectricityCost() * elecDiscount);
+    const revenue = this.economy.getTodayRevenue();
+    const opSpent = this.economy.getTodayOperatingExpenses() + wages + elec;
+    const totalSpent = opSpent + (this.economy.today.expenseUpgrade || 0);
+    const netProfit = revenue - opSpent;
+    const missions = this.mission.getDailyMissions();
+    const missionsCompleted = missions.filter((m) => m.completed).length;
+
+    this.ui.showDaySummary({
+      day: this.world.day,
+      timeLabel: this.world.getTimeLabel(),
+      revenue,
+      totalSpent,
+      netProfit,
+      expenseStock: this.economy.today.expenseStock || 0,
+      expenseSalary: (this.economy.today.expenseSalary || 0) + wages,
+      expenseElectricity: (this.economy.today.expenseElectricity || 0) + elec,
+      expenseUpgrade: this.economy.today.expenseUpgrade || 0,
+      targetMet: revenue >= this.economy.dailyTarget,
+      missionsCompleted,
+      missionsTotal: missions.length,
+      transactionsCount: this.economy.today.transactionsCount || 0,
+      shopLevel: this.mission.shopLevel,
+      reputation: this.mission.reputation.toFixed(1),
+    });
+  }
+
+  advanceToNextDay() {
+    const wages = this.employeeManager.getTotalDailyWages();
+    const elecDiscount = this.expansion.getElectricityDiscountFactor();
+    const elec = Math.round(this.upgradeManager.getDailyElectricityCost() * elecDiscount);
+    const report = this.economy.closeDay(this.world.day, wages, elec);
+    this.mission.resetDailyMissions();
+    this.world.advanceToNextDay();
+    this.world.setShopOpen(true);
+    this.ui.hideDaySummary();
+    this.sfx.levelUp();
+    this.ui.showToast(`☀️ Hari ke-${this.world.day} dimulai! Laba kemarin: ${formatRupiah(report.netProfit)}`);
     this.saveGame(false);
   }
 
@@ -937,6 +1074,7 @@ class WarkopGame {
 
   _buildSavePayload() {
     return {
+      freshZeroV4: true,
       settings: this.settings,
       playerSkin: this.player.skinId,
       products: this.catalog.serialize(),
@@ -946,10 +1084,12 @@ class WarkopGame {
       mission: this.mission.serialize(),
       expansion: this.expansion.serialize(),
       employees: this.employeeManager.serialize(),
-      starterStaffGranted: true,
-      starterStaffV2Granted: true,
-      starterStaffV3Granted: true,
-      world: { day: this.world.day, timeOfDay: this.world.timeOfDay },
+      world: {
+        day: this.world.day,
+        timeOfDay: this.world.timeOfDay,
+        isShopOpen: this.world.isShopOpen,
+        isRestTime: this.world.isRestTime,
+      },
     };
   }
 
@@ -995,12 +1135,12 @@ class WarkopGame {
       }
     }
 
-    const exp = this.upgradeManager.getLevel('area_expansion');
+    // Area jelajah Open World Desa di sekitar Warkop, Jalan Raya, Taman, Minimarket & Warung Samping
     const bounds = {
-      minX: -12.5 - exp * 1.5,
-      maxX: 12.5 + exp * 1.8,
-      minZ: -10.8,
-      maxZ: 8.6 + exp * 1.2,
+      minX: -36,
+      maxX: 36,
+      minZ: -20,
+      maxZ: 31,
     };
 
     this.player.update(
@@ -1022,22 +1162,32 @@ class WarkopGame {
     if (worldEvents.passedVehicleType) {
       this.sfx.playMotorPass(worldEvents.passedVehicleType === 'car');
     }
-    if (worldEvents.dayEnded) {
-      const wages = this.employeeManager.getTotalDailyWages();
-      const elecDiscount = this.expansion.getElectricityDiscountFactor();
-      const elec = Math.round(this.upgradeManager.getDailyElectricityCost() * elecDiscount);
-      const report = this.economy.closeDay(this.world.day - 1, wages, elec);
-      this.mission.resetDailyMissions();
-      this.ui.showToast(`🌙 Tutup Hari ke-${report.day}: Laba ${formatRupiah(report.netProfit)}`);
+    if (worldEvents.restTimeReached) {
+      this.sfx.playTone(520, 0.18, 'sine', 0.12);
+      this.ui.showToast('🌙 Sudah jam 22:00 malam! Waktunya istirahat & lihat laporan hari ini.');
+      this.openDaySummary();
       this.saveGame(false);
     }
 
-    // Setoran pasif cabang warkop setiap 22 detik
-    const branchIncome = this.expansion.update(dt, this.mission.shopLevel);
-    if (branchIncome > 0) {
-      this.economy.addIncome(branchIncome, 'Setoran Cabang', 'Pendapatan pasif cabang & waralaba', 'cabang');
-      this.sfx.coin();
-      this.ui.showPaymentNotification(branchIncome, 'Setoran Cabang');
+    // Setoran pasif cabang warkop & Warung Samping setiap 22 detik (jeda saat jam istirahat)
+    if (!this.world.isRestTime) {
+      const passive = this.expansion.update(dt, this.mission.shopLevel);
+      if (passive.totalIncome > 0) {
+        if (passive.branchIncome > 0) {
+          this.economy.addIncome(passive.branchIncome, 'Setoran Cabang', 'Pendapatan pasif cabang & waralaba', 'cabang');
+        }
+        if (passive.sideWarungIncome > 0) {
+          this.economy.addIncome(passive.sideWarungIncome, 'Warung Samping', 'Pendapatan pasif Warung Samping', 'cabang');
+        }
+        this.sfx.coin();
+        const label =
+          passive.sideWarungIncome > 0 && passive.branchIncome > 0
+            ? 'Cabang & Warung Samping'
+            : passive.sideWarungIncome > 0
+              ? 'Warung Samping'
+              : 'Setoran Cabang';
+        this.ui.showPaymentNotification(passive.totalIncome, label);
+      }
     }
 
     // Lagu backsound kafe santai berulang otomatis

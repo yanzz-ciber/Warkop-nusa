@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { formatRupiah } from './economy.js';
 import { EMPLOYEE_ROLES } from './employee.js';
-import { BRANCH_DEFINITIONS, BOSS_SKILL_DEFINITIONS } from './expansion.js';
+import { BRANCH_DEFINITIONS, BOSS_SKILL_DEFINITIONS, SIDE_WARUNG_DEF } from './expansion.js';
 import { MAX_SHOP_LEVEL } from './mission.js';
 import { PLAYER_SKINS } from './player.js';
 import { RAW_INGREDIENTS } from './products.js';
@@ -51,6 +51,11 @@ export class UIManager {
       speechLayer: document.getElementById('speech-bubbles-layer'),
       moneyPill: document.querySelector('.money-pill'),
       lastIncome: document.getElementById('hud-last-income'),
+      shopDot: document.getElementById('hud-shop-dot'),
+      shopText: document.getElementById('hud-shop-text'),
+      daySummaryModal: document.getElementById('day-summary-modal'),
+      daySummaryTitle: document.getElementById('day-summary-title'),
+      daySummaryBody: document.getElementById('day-summary-body'),
     };
     this._projVec = new THREE.Vector3();
     this._paymentNotifTimer = null;
@@ -109,6 +114,16 @@ export class UIManager {
       this.game.playTap();
       this.game.player.isRunning = !this.game.player.isRunning;
       this.els.btnSprint.classList.toggle('active', this.game.player.isRunning);
+    });
+
+    document.getElementById('btn-jump').addEventListener('click', () => {
+      this.game.playTap();
+      this.game.player.jump();
+    });
+
+    document.getElementById('btn-next-day').addEventListener('click', () => {
+      this.game.playTap();
+      this.game.advanceToNextDay();
     });
 
     this.els.btnInteract.addEventListener('click', () => {
@@ -228,6 +243,43 @@ export class UIManager {
     this.els.kuotaSimModal.classList.add('hidden');
   }
 
+  showDaySummary(s) {
+    if (!this.els.daySummaryModal) return;
+    this.els.daySummaryTitle.textContent = `🌙 Jam ${s.timeLabel} • Laporan Hari ke-${s.day}`;
+    const netColor = s.netProfit >= 0 ? '#4ade80' : '#f87171';
+    this.els.daySummaryBody.innerHTML = `
+      <div class="day-summary-grid">
+        <div class="stat-box">
+          <div class="stat-label">Pendapatan Hari Ini</div>
+          <div class="stat-val" style="color:#4ade80">${formatRupiah(s.revenue)}</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Uang yang Digunakan</div>
+          <div class="stat-val" style="color:#fca5a5">${formatRupiah(s.totalSpent)}</div>
+        </div>
+        <div class="stat-box" style="grid-column:span 2;">
+          <div class="stat-label">Laba Bersih Operasional</div>
+          <div class="stat-val" style="font-size:17px;color:${netColor}">${formatRupiah(s.netProfit)}</div>
+        </div>
+      </div>
+      <div class="day-summary-row"><span>🥬 Belanja Bahan</span><strong>${formatRupiah(s.expenseStock)}</strong></div>
+      <div class="day-summary-row"><span>👥 Gaji Karyawan</span><strong>${formatRupiah(s.expenseSalary)}</strong></div>
+      <div class="day-summary-row"><span>⚡ Listrik &amp; Air</span><strong>${formatRupiah(s.expenseElectricity)}</strong></div>
+      <div class="day-summary-row"><span>🏗️ Upgrade &amp; Cabang</span><strong>${formatRupiah(s.expenseUpgrade)}</strong></div>
+      <div class="day-summary-ach">
+        <strong>🏆 Pencapaian Hari Ini:</strong><br/>
+        • Target Harian: <strong>${s.targetMet ? '✅ Tercapai!' : '⏳ Belum tercapai'}</strong><br/>
+        • Misi Harian Selesai: <strong>${s.missionsCompleted}/${s.missionsTotal}</strong> • Pembeli: <strong>${s.transactionsCount} transaksi</strong><br/>
+        • Level Warkop: <strong>Lv.${s.shopLevel}</strong> • Reputasi: <strong>★ ${s.reputation}</strong>
+      </div>
+    `;
+    this.els.daySummaryModal.classList.remove('hidden');
+  }
+
+  hideDaySummary() {
+    this.els.daySummaryModal?.classList.add('hidden');
+  }
+
   showToast(message) {
     const div = document.createElement('div');
     div.className = 'toast';
@@ -259,34 +311,51 @@ export class UIManager {
   updateSpeechBubbles(customers, camera) {
     const layer = this.els.speechLayer;
     if (!layer || !camera) return;
-    if (this.game.settings.showBubbles === false) {
-      if (this._lastSpeechHtml !== '') {
-        this._lastSpeechHtml = '';
-        layer.innerHTML = '';
-      }
-      return;
-    }
-    // Batasi proyeksi & update DOM gelembung ucapan agar CPU WebView ringan
+    // Batasi proyeksi & update DOM lingkaran kesabaran + balon ucapan agar CPU WebView ringan
     this._speechTick = (this._speechTick + 1) % 2;
     if (this._speechTick !== 0) return;
 
+    const showTextBubbles = this.game.settings.showBubbles !== false;
     const w = window.innerWidth;
     const h = window.innerHeight;
     let html = '';
     let count = 0;
+
     for (const c of customers) {
-      if (!c.speechText || c.speechTimer <= 0 || count >= 4) continue;
+      if (count >= 10) break;
+      const showPatience =
+        c.state === 'browsing' ||
+        c.state === 'waiting_food' ||
+        c.state === 'going_to_pay' ||
+        c.state === 'waiting_pay';
+      const hasSpeech = showTextBubbles && !!c.speechText && c.speechTimer > 0 && c.state !== 'leaving';
+      if (!showPatience && !hasSpeech) continue;
+
       this._projVec.copy(c.mesh.group.position);
-      this._projVec.y += 2.45;
+      this._projVec.y += 2.38;
       this._projVec.project(camera);
       if (this._projVec.z > 1 || this._projVec.z < -1) continue;
       const sx = (this._projVec.x * 0.5 + 0.5) * w;
       const sy = (-this._projVec.y * 0.5 + 0.5) * h;
-      if (sx < 40 || sx > w - 40 || sy < 45 || sy > h - 40) continue;
-      const safeTxt = c.speechText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      html += `<div class="speech-bubble ${c.isVipGuest ? 'vip' : ''}" style="left:${Math.round(sx)}px;top:${Math.round(sy)}px">${safeTxt}</div>`;
+      if (sx < 28 || sx > w - 28 || sy < 35 || sy > h - 30) continue;
+
+      let inner = '';
+      if (hasSpeech) {
+        const safeTxt = c.speechText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        inner += `<div class="speech-bubble ${c.isVipGuest ? 'vip' : ''}">${safeTxt}</div>`;
+      }
+      if (showPatience) {
+        const ratio = Math.max(0, Math.min(1, c.patience / (c.patienceMax || 60)));
+        const deg = Math.round((ratio * 360) / 6) * 6;
+        const col = ratio > 0.55 ? '#22c55e' : ratio > 0.28 ? '#f59e0b' : '#ef4444';
+        const icon = c.state === 'waiting_pay' || c.state === 'going_to_pay' ? '💳' : ratio < 0.28 ? '😠' : '⏳';
+        inner += `<div class="patience-ring ${ratio < 0.28 ? 'low' : ''}" style="--p-deg:${deg}deg;--p-col:${col}"><div class="patience-ring-inner">${icon}</div></div>`;
+      }
+
+      html += `<div class="customer-float-hud" style="left:${Math.round(sx)}px;top:${Math.round(sy)}px">${inner}</div>`;
       count += 1;
     }
+
     if (html !== this._lastSpeechHtml) {
       this._lastSpeechHtml = html;
       layer.innerHTML = html;
@@ -322,6 +391,8 @@ export class UIManager {
     const weatherIcon = world.weather === 'hujan' ? '🌧️' : world.timeOfDay >= 18.2 ? '🌙' : '☀️';
     this._setCachedText('weather', this.els.weatherIcon, weatherIcon);
     this._setCachedText('time', this.els.time, `H${world.day} • ${world.getTimeLabel()} ${world.getTimePhase()}`);
+    this._setCachedText('shopDot', this.els.shopDot, world.isShopOpen ? '🟢' : '🔴');
+    this._setCachedText('shopText', this.els.shopText, world.isShopOpen ? 'BUKA' : 'TUTUP');
     this._setCachedText('cust', this.els.customers, `${customerManager.getActiveCustomerCount()}/${customerManager.maxCustomers}`);
     this._setCachedText('rep', this.els.reputation, mission.reputation.toFixed(1));
 
@@ -494,7 +565,11 @@ export class UIManager {
       const reqOk = upgradeManager.meetsRequirements(u.id);
       const cost = upgradeManager.getNextCost(u.id);
       const canBuy = !maxed && reqOk && economy.balance >= cost;
-      const labelLvl = u.tierNames ? u.tierNames[Math.max(0, lvl - 1)] : `Lv.${lvl}/${u.maxLevel}`;
+      const labelLvl = u.tierNames
+        ? u.tierNames[Math.max(0, lvl - 1)]
+        : u.id === 'second_floor' && lvl === 0
+          ? 'Belum Dibangun'
+          : `Lv.${lvl}/${u.maxLevel}`;
       return `
         <div class="card">
           <div class="card-top">
@@ -652,10 +727,15 @@ export class UIManager {
 
       <div class="card" style="margin-bottom:8px;">
         <div class="card-top">
-          <div class="card-title">🔥 Promo Pengunjung Ramai</div>
-          <button class="btn primary" style="flex:0 0 auto;" data-action="trigger_rush" ${customerManager.rushEventActive || economy.balance < 35000 ? 'disabled' : ''}>
-            ${customerManager.rushEventActive ? 'Sedang Aktif' : 'Promo (Rp35.000)'}
-          </button>
+          <div class="card-title">🔥 Promo &amp; Istirahat</div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn primary" style="flex:0 0 auto;" data-action="trigger_rush" ${customerManager.rushEventActive || economy.balance < 35000 ? 'disabled' : ''}>
+              ${customerManager.rushEventActive ? 'Sedang Aktif' : 'Promo (Rp35.000)'}
+            </button>
+            <button class="btn secondary" style="flex:0 0 auto;" data-action="open_day_summary" ${this.game.world.timeOfDay < 18.0 && this.game.world.isShopOpen ? 'disabled' : ''}>
+              🌙 Tutup &amp; Istirahat
+            </button>
+          </div>
         </div>
       </div>
 
@@ -712,7 +792,12 @@ export class UIManager {
 
   _renderExpansionAndSkills() {
     const { expansion, economy, mission } = this.game;
-    const cycleIncome = expansion.getCyclePassiveIncome(mission.shopLevel);
+    const branchIncome = expansion.getCyclePassiveIncome(mission.shopLevel);
+    const sideLvl = expansion.getSideWarungLevel();
+    const sideMaxed = sideLvl >= SIDE_WARUNG_DEF.maxLevel;
+    const sideCost = expansion.getSideWarungNextCost();
+    const sideIncome = expansion.getSideWarungIncome(mission.shopLevel);
+    const canBuySide = !sideMaxed && economy.balance >= sideCost;
 
     this.els.modalBody.innerHTML = `
       <div class="summary-row">
@@ -721,12 +806,29 @@ export class UIManager {
           <div class="stat-val">Lv.${mission.shopLevel}/10.000 • ${mission.getRankTitle()}</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Cabang Aktif</div>
-          <div class="stat-val">${expansion.getTotalOwnedBranches()} / ${BRANCH_DEFINITIONS.length}</div>
+          <div class="stat-label">Cabang &amp; Warung Samping</div>
+          <div class="stat-val">${expansion.getTotalOwnedBranches() + (sideLvl > 0 ? 1 : 0)} / ${BRANCH_DEFINITIONS.length + 1}</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Setoran Cabang (/22 dtk)</div>
-          <div class="stat-val">${formatRupiah(cycleIncome)}</div>
+          <div class="stat-label">Setoran Pasif (/22 dtk)</div>
+          <div class="stat-val">${formatRupiah(branchIncome + sideIncome)}</div>
+        </div>
+      </div>
+
+      <div class="section-title">🏪 Warung Samping (Sebelah Warkop)</div>
+      <div class="card" style="margin-bottom:10px;border-color:rgba(56,189,248,0.45);">
+        <div class="card-top">
+          <div class="card-title">${SIDE_WARUNG_DEF.icon} ${SIDE_WARUNG_DEF.name}</div>
+          <span class="tag ${sideLvl > 0 ? 'good' : 'warn'}">${sideLvl === 0 ? 'Dijual' : `Lv.${sideLvl}/${SIDE_WARUNG_DEF.maxLevel}`}</span>
+        </div>
+        <div class="card-desc">${SIDE_WARUNG_DEF.description}</div>
+        <div class="card-meta">
+          <span class="tag good">Setoran Saat Ini: ${formatRupiah(sideIncome)} / 22 dtk</span>
+        </div>
+        <div class="card-actions">
+          <button class="btn ${sideLvl === 0 ? 'green' : 'primary'}" data-action="buy_side_warung" ${!canBuySide ? 'disabled' : ''}>
+            ${sideMaxed ? '✅ Maksimal' : sideLvl === 0 ? `Beli Warung Samping • ${formatRupiah(sideCost)}` : `Upgrade Lv.${sideLvl + 1} • ${formatRupiah(sideCost)}`}
+          </button>
         </div>
       </div>
 
@@ -921,6 +1023,8 @@ export class UIManager {
       g.catalog.adjustSellPrice(data.id, -500);
     } else if (act === 'buy_upgrade') {
       g.buyUpgrade(data.id);
+    } else if (act === 'buy_side_warung') {
+      g.buySideWarung();
     } else if (act === 'buy_branch') {
       g.buyBranch(data.id);
     } else if (act === 'buy_skill') {
@@ -937,6 +1041,9 @@ export class UIManager {
       if (order) this.showToast('🍱 Pesanan katering diterima!');
     } else if (act === 'trigger_rush') {
       g.triggerPromoRush();
+    } else if (act === 'open_day_summary') {
+      this.closeModal();
+      g.openDaySummary();
     } else if (act === 'claim_daily') {
       g.claimDailyMission(data.id);
     } else if (act === 'claim_ach') {
@@ -945,7 +1052,7 @@ export class UIManager {
       g.setPlayerSkin(data.id);
     } else if (act === 'test_voice') {
       g.sfx.unlock();
-      g.sfx.speakIndonesian('Mass nasi goreng nya satu ya!', true);
+      g.sfx.speakIndonesian('Mas, nasi goreng nya satu ya!', true);
     } else if (act === 'save_now') {
       g.saveGame(true);
     } else if (act === 'reset_game') {

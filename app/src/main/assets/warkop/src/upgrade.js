@@ -38,7 +38,7 @@ export const UPGRADE_DEFINITIONS = [
     id: 'second_floor',
     category: 'Bangunan',
     name: 'Dek & Lounge Lantai 2',
-    description: 'Lantai 2 sudah terbuka! Upgrade ke Lv.2 untuk memperbanyak meja santai di lantai atas.',
+    description: 'Bangun dek kayu & tangga menuju Lantai 2 agar warkop bisa bertingkat dan muat lebih banyak meja!',
     maxLevel: 2,
     baseCost: 850000,
     costMultiplier: 1.5,
@@ -175,7 +175,7 @@ export class UpgradeManager {
       building_tier: 1, // Mulai dari level 1 (Warung Kecil)
       tables_chairs: 1,
       area_expansion: 0,
-      second_floor: 1,
+      second_floor: 0,
       interior_decor: 0,
       neon_sign: 0,
       parking_area: 0,
@@ -190,9 +190,6 @@ export class UpgradeManager {
       serving_ware: 1,
       ...(savedLevels || {}),
     };
-    if (this.levels.second_floor < 1) {
-      this.levels.second_floor = 1;
-    }
   }
 
   getLevel(id) {

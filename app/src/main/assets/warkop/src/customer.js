@@ -120,28 +120,28 @@ const NORMAL_GREETING_LINES = [
 ];
 
 const WAITING_LINES = [
-  'Mass pesanan saya udah jadi belum ya?',
-  'Pelan-pelan mass, saya antre tertib kok!',
-  'Masih nunggu giliran ya mass!',
+  'Mas, pesanan saya sudah jadi belum ya?',
+  'Pelan-pelan mas, saya antre tertib kok!',
+  'Masih nunggu pesanan dibuat ya mas!',
 ];
 
 const EATING_LINES = [
-  'Mantap banget rasanya mass!',
-  'Gokil enak parah masakannya mass!',
+  'Mantap banget rasanya mas!',
+  'Enak banget masakannya mas!',
   'Harga kaki lima rasa bintang lima!',
-  'Kopi sama makanannya juara banget!',
+  'Kopi sama makanannya pas banget mas!',
 ];
 
 const RAIN_EATING_LINES = [
-  'Hujan gini paling pas ngopi anget mass!',
-  'Syahdu banget makan hangat pas hujan!',
+  'Hujan gini paling pas ngopi anget mas!',
+  'Hangat dan nikmat banget makan pas hujan!',
 ];
 
 const PAYING_LINES = [
-  'Bayar di kasir depan ya mass!',
-  'Ini uangnya mass, makasih banyak!',
-  'Makasih ya mass, besok mampir lagi!',
-  'Aman jaya mass, laris terus warkopnya!',
+  'Mas, saya bayar pesanan ini ya!',
+  'Ini uangnya mas, terima kasih banyak!',
+  'Makasih ya mas, besok mampir lagi!',
+  'Sudah lunas ya mas, laris terus warungnya!',
 ];
 
 function createHumanoidMesh(typeDef) {
@@ -211,10 +211,11 @@ function createHumanoidMesh(typeDef) {
   rightLeg.add(rlMesh);
   group.add(rightLeg);
 
-  // Indikator status 3D mengambang di atas kepala
+  // Indikator status 3D mengambang di atas kepala (disembunyikan saat UI lingkaran sabar aktif)
   const statusOrbMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
   const statusOrb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), statusOrbMat);
   statusOrb.position.y = 2.15;
+  statusOrb.visible = false;
   group.add(statusOrb);
 
   return {
@@ -302,6 +303,11 @@ export class CustomerManager {
   }
 
   _say(c, text, callbacks, speakVoice = true) {
+    // Pembeli hanya boleh berbicara saat sudah berada di dalam warung / depan konter / kasir, bukan di luar jalanan
+    const frontZ = this.world.frontZ ?? 4.6;
+    if (!c || c.state === 'leaving' || c.mesh.group.position.z > frontZ - 0.1) {
+      return;
+    }
     c.speechText = text;
     c.speechTimer = 3.4;
     if (speakVoice) {
@@ -318,6 +324,8 @@ export class CustomerManager {
   }
 
   update(dt, callbacks) {
+    const canAcceptNewCustomers = this.world.isShopOpen !== false && !this.world.isRestTime;
+
     // Event Ramai Pengunjung (Jam Sibuk / Rush Hour)
     if (this.rushEventActive) {
       this.rushEventRemaining -= dt;
@@ -325,7 +333,7 @@ export class CustomerManager {
         this.rushEventActive = false;
         callbacks.onToast?.('Jam ramai pengunjung selesai.');
       }
-    } else {
+    } else if (canAcceptNewCustomers) {
       this.rushEventTimer -= dt;
       if (this.rushEventTimer <= 0) {
         this.rushEventActive = true;
@@ -335,32 +343,34 @@ export class CustomerManager {
       }
     }
 
-    // Spawn pelanggan reguler atau bungkus
-    const skillAttract = this.expansionManager?.getAttractionBonus() ?? 0;
-    const attraction = 1 + this.upgradeManager.getAttractionBonus() + skillAttract + (this.missionManager.reputation - 3) * 0.15;
-    const rushMult = this.rushEventActive ? 1.85 : 1.0;
-    const nightPenalty = this.world.timeOfDay >= 21.5 ? 0.55 : 1.0;
-    this.spawnTimer -= dt * attraction * rushMult * nightPenalty;
+    // Spawn pelanggan reguler atau bungkus hanya jika warung BUKA dan belum jam istirahat
+    if (canAcceptNewCustomers) {
+      const skillAttract = this.expansionManager?.getAttractionBonus() ?? 0;
+      const attraction = 1 + this.upgradeManager.getAttractionBonus() + skillAttract + (this.missionManager.reputation - 3) * 0.15;
+      const rushMult = this.rushEventActive ? 1.85 : 1.0;
+      const nightPenalty = this.world.timeOfDay >= 20.5 ? 0.6 : 1.0;
+      this.spawnTimer -= dt * attraction * rushMult * nightPenalty;
 
-    if (this.spawnTimer <= 0 && this.customers.length < this.maxCustomers) {
-      this._trySpawnWalkIn(callbacks);
-      this.spawnTimer = 6.2 + Math.random() * 4.2;
-    }
-
-    // Tawaran Pesanan Online (WarkopGo)
-    this.onlineOfferTimer -= dt * (1 + (this.upgradeManager.getLevel('cashier_desk') - 1) * 0.25);
-    if (this.onlineOfferTimer <= 0) {
-      this.onlineOfferTimer = 24 + Math.random() * 14;
-      if (this.customers.length < this.maxCustomers + 2) {
-        this._spawnOnlineOrder(callbacks);
+      if (this.spawnTimer <= 0 && this.customers.length < this.maxCustomers) {
+        this._trySpawnWalkIn(callbacks);
+        this.spawnTimer = 6.2 + Math.random() * 4.2;
       }
-    }
 
-    // Tawaran Pesanan Katering Besar
-    this.cateringOfferTimer -= dt;
-    if (this.cateringOfferTimer <= 0 && !this.pendingCateringOffer) {
-      this.cateringOfferTimer = 50 + Math.random() * 25;
-      this._createCateringOffer(callbacks);
+      // Tawaran Pesanan Online (WarkopGo)
+      this.onlineOfferTimer -= dt * (1 + (this.upgradeManager.getLevel('cashier_desk') - 1) * 0.25);
+      if (this.onlineOfferTimer <= 0) {
+        this.onlineOfferTimer = 24 + Math.random() * 14;
+        if (this.customers.length < this.maxCustomers + 2) {
+          this._spawnOnlineOrder(callbacks);
+        }
+      }
+
+      // Tawaran Pesanan Katering Besar
+      this.cateringOfferTimer -= dt;
+      if (this.cateringOfferTimer <= 0 && !this.pendingCateringOffer) {
+        this.cateringOfferTimer = 50 + Math.random() * 25;
+        this._createCateringOffer(callbacks);
+      }
     }
 
     // Update setiap pelanggan
@@ -452,16 +462,8 @@ export class CustomerManager {
       removeMe: false,
     };
 
-    const isTiktokVoice = (callbacks?.getVoiceStyle?.() ?? 'tiktok') !== 'normal';
     if (typeDef.isVipGuest) {
-      this._say(customer, 'Halo guys, spill menu warkop paling FYP nih!', callbacks, true);
-      callbacks.onToast?.('📸 Food Vlogger VIP datang! Layani cepat untuk bonus viral!');
-    } else if (typeDef.kuotaOnly) {
-      this._say(customer, isTiktokVoice ? 'Spill paket kuota yang gacor dong mas!' : 'Mas, mau beli & pasang kuota internet!', callbacks, true);
-    } else if (Math.random() < 0.78) {
-      const pool = isTiktokVoice ? TIKTOK_GREETING_LINES : NORMAL_GREETING_LINES;
-      const line = pool[Math.floor(Math.random() * pool.length)];
-      this._say(customer, line, callbacks, true);
+      callbacks.onToast?.('📸 Food Vlogger VIP masuk ke warkop! Layani cepat untuk bonus viral!');
     }
 
     this.customers.push(customer);
@@ -525,7 +527,6 @@ export class CustomerManager {
       removeMe: false,
     };
 
-    this._say(customer, 'Ambil pesanan WarkopGo di dalam ya mas!', callbacks, false);
     this.customers.push(customer);
     callbacks.onToast?.(`📱 Pesanan Online masuk: ${items.map((x) => `${x.qty}x ${x.name}`).join(', ')}`);
   }
@@ -675,9 +676,15 @@ export class CustomerManager {
       if (this._moveAlongWaypoints(c, dt)) {
         if (c.isOnline) {
           c.state = 'waiting_food';
+          this._say(c, 'Mas, ambil pesanan WarkopGo di konter ya!', callbacks, true);
         } else {
           c.state = 'browsing';
-          c.stateTimer = 1.6;
+          c.stateTimer = 1.4;
+          if (c.isVipGuest) {
+            this._say(c, 'Permisi mas, menu spesial hari ini apa ya?', callbacks, true);
+          } else if (c.typeDef.kuotaOnly) {
+            this._say(c, 'Permisi mas, mau beli paket kuota internet ya!', callbacks, true);
+          }
         }
       }
     } else if (c.state === 'browsing') {
@@ -713,18 +720,17 @@ export class CustomerManager {
         const firstOrder = items[0];
         const lowerName = firstOrder.name.toLowerCase();
         const orderTemplates = [
-          `Mass ${lowerName} nya satu ya!`,
-          `Mass pesan ${lowerName} nya satu dong!`,
-          `Permisi mass, ${lowerName} nya satu ya!`,
-          `Mass mau ${lowerName} nya satu ya!`,
+          `Mas, pesan ${lowerName} satu ya!`,
+          `Permisi mas, ${lowerName} nya satu dong!`,
+          `Mas, saya mau ${lowerName} satu ya!`,
         ];
         const takeawayTemplates = [
-          `Mass bungkus ${lowerName} nya satu ya!`,
-          `Mass ${lowerName} nya satu bungkus ya!`,
+          `Mas, bungkus ${lowerName} satu ya!`,
+          `Mas, ${lowerName} nya satu dibungkus ya!`,
         ];
         const reqText =
           firstOrder.station === 'konter_kuota'
-            ? `Mass beli ${firstOrder.name} nya satu ya!`
+            ? `Mas, pasang kuota ${firstOrder.name} ya!`
             : c.isTakeaway
               ? takeawayTemplates[Math.floor(Math.random() * takeawayTemplates.length)]
               : orderTemplates[Math.floor(Math.random() * orderTemplates.length)];
@@ -737,8 +743,10 @@ export class CustomerManager {
         this._poseIdle(c, dt);
       }
 
-      c.patience -= dt;
-      const ratio = c.patience / c.patienceMax;
+      if (!this.world.isRestTime) {
+        c.patience -= dt;
+      }
+      const ratio = Math.max(0, c.patience / c.patienceMax);
       c.mesh.statusOrbMat.color.setHex(ratio > 0.4 ? 0xf59e0b : 0xef4444);
       setCustomerExpression(c.mesh, ratio < 0.3 ? 'angry' : ratio < 0.65 ? 'waiting' : 'neutral');
 
@@ -751,7 +759,7 @@ export class CustomerManager {
       if (c.patience <= 0) {
         this._removeOrder(c.orderId);
         this.missionManager.adjustReputation(-0.12);
-        this._say(c, 'Lama banget mas, saya batalin aja!', callbacks, true);
+        this._say(c, 'Lama banget mas, saya batalin pesanannya ya!', callbacks, true);
         callbacks.onToast?.(`😞 ${c.label} pergi karena terlalu lama menunggu!`);
         this._startLeaving(c);
       }
@@ -774,15 +782,28 @@ export class CustomerManager {
       if (this._moveAlongWaypoints(c, dt)) {
         c.state = 'waiting_pay';
         c.mesh.group.rotation.y = Math.PI; // menghadap kasir
+        this._say(c, 'Mas kasir, saya mau bayar ya!', callbacks, true);
       }
     } else if (c.state === 'waiting_pay') {
       c.mesh.statusOrbMat.color.setHex(0xa855f7);
-      setCustomerExpression(c.mesh, 'happy');
+      if (!this.world.isRestTime) {
+        c.patience -= dt * 0.45;
+      }
+      const payRatio = Math.max(0, c.patience / c.patienceMax);
+      setCustomerExpression(c.mesh, payRatio < 0.25 ? 'angry' : payRatio < 0.55 ? 'waiting' : 'happy');
+      if (c.patience <= 0) {
+        this._removeOrder(c.orderId);
+        this.missionManager.adjustReputation(-0.1);
+        this._say(c, 'Antre kasirnya lama sekali mas!', callbacks, true);
+        callbacks.onToast?.(`😞 ${c.label} batal bayar karena antre kasir terlalu lama!`);
+        this._startLeaving(c);
+        return;
+      }
       // Pembeli antre berurutan dan otomatis maju satu langkah ketika barisan depan selesai bayar
       const qIdx = Math.max(0, this.cashierQueue.indexOf(c.id));
       const slotPos = this.world.getCashierQueueSlot
         ? this.world.getCashierQueueSlot(qIdx)
-        : new THREE.Vector3(4.25, 0, -0.42 + qIdx * 0.9);
+        : new THREE.Vector3(2.8, 0, -2.55 + qIdx * 0.9);
       const distToSlot = c.mesh.group.position.distanceTo(slotPos);
       if (distToSlot > 0.14) {
         c.waypoints = [slotPos];
@@ -794,6 +815,10 @@ export class CustomerManager {
       }
     } else if (c.state === 'leaving') {
       c.mesh.statusOrbMat.color.setHex(0x94a3b8);
+      if (c.mesh.group.position.z > (this.world.frontZ ?? 4.6) - 0.1) {
+        c.speechText = '';
+        c.speechTimer = 0;
+      }
       if (this._moveAlongWaypoints(c, dt)) {
         c.removeMe = true;
       }
@@ -836,6 +861,9 @@ export class CustomerManager {
       return false;
     }
 
+    // Pulihkan sebagian kesabaran saat pesanan berhasil disajikan agar adil saat antre di kasir
+    c.patience = Math.min(c.patienceMax, c.patience + c.patienceMax * 0.35);
+
     // Pembeli kuota, bungkus, & ojol setelah dipasang/disiapkan tetap menuju antrean Kasir untuk membayar
     if (c.isTakeaway || c.isOnline) {
       this._routeToCashierQueue(c, callbacks);
@@ -845,7 +873,7 @@ export class CustomerManager {
     c.state = 'eating';
     c.stateTimer = 4.5 + Math.random() * 1.5;
     if (c.isVipGuest) {
-      this._say(c, 'Wah, mantap parah guys! Bintang lima!', callbacks, true);
+      this._say(c, 'Wah mantap banget mas, rasanya juara!', callbacks, true);
     } else if (Math.random() < 0.7) {
       const pool = this.world.weather === 'hujan' ? RAIN_EATING_LINES : EATING_LINES;
       this._say(c, pool[Math.floor(Math.random() * pool.length)], callbacks, false);

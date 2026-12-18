@@ -202,21 +202,16 @@ export class EmployeeManager {
       for (const s of savedEmployees) {
         this._spawnEmployee(s.role, s.level ?? 1, s.stamina ?? 100);
       }
-    } else {
-      // Staf awal langsung hadir saat buka warkop: Koki masak di kompor, Kasir di meja kasir, & Petugas Konter Kuota
-      this.ensureStarterStaff();
     }
   }
 
-  ensureStarterStaff() {
-    const hasRole = (role) => this.employees.some((e) => e.role === role);
-    if (!hasRole('koki')) this._spawnEmployee('koki', 1, 100);
-    if (!hasRole('barista')) this._spawnEmployee('barista', 1, 100);
-    if (!hasRole('teknisi_kuota')) this._spawnEmployee('teknisi_kuota', 1, 100);
-    if (!hasRole('pelayan')) this._spawnEmployee('pelayan', 1, 100);
-    if (!hasRole('kasir')) this._spawnEmployee('kasir', 1, 100);
-    while (this.employees.filter((e) => e.role === 'kebersihan').length < 3) {
-      this._spawnEmployee('kebersihan', 1, 100);
+  refreshHomePositions() {
+    for (const emp of this.employees) {
+      emp.homePos = this._getHomePos(emp.role, emp.slotIndex);
+      if (this._isStationaryRole(emp.role) || emp.state === 'idle') {
+        emp.mesh.group.position.copy(emp.homePos);
+        emp.mesh.group.rotation.y = this._getStationFacing(emp.role);
+      }
     }
   }
 

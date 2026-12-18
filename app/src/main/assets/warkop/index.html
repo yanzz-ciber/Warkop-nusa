@@ -54,6 +54,10 @@
           <span id="hud-weather-icon">☀️</span>
           <span id="hud-time">H1 • 07:00 Pagi</span>
         </div>
+        <div class="hud-pill compact-pill" id="hud-shop-status">
+          <span id="hud-shop-dot">🟢</span>
+          <span id="hud-shop-text">BUKA</span>
+        </div>
         <div class="hud-pill compact-pill">
           <span>👥</span>
           <span id="hud-customers">0/8</span>
@@ -144,6 +148,11 @@
       <span class="btn-mini-label">Lari</span>
     </button>
 
+    <button type="button" id="btn-jump" class="circle-btn hud-float-btn pos-bottom-jump" title="Loncat">
+      <span class="btn-emoji">⬆️</span>
+      <span class="btn-mini-label">Loncat</span>
+    </button>
+
     <div id="joystick-zone">
       <div id="joystick-base">
         <div id="joystick-knob"></div>
@@ -154,6 +163,17 @@
       <span id="interact-icon" class="interact-icon">✋</span>
       <span id="interact-label" class="interact-label">Dekati Stasiun</span>
     </button>
+
+    <!-- Laporan Akhir Hari (Jam 22:00 Malam / Istirahat & Ganti Hari) -->
+    <div id="day-summary-modal" class="cook-sim-overlay hidden" role="dialog" aria-modal="true">
+      <div class="cook-sim-card day-summary-card">
+        <div class="cook-sim-head">
+          <span id="day-summary-title">🌙 Jam 22:00 Malam • Waktunya Istirahat</span>
+        </div>
+        <div id="day-summary-body" class="day-summary-body"></div>
+        <button type="button" id="btn-next-day" class="btn green cook-action-btn">☀️ Istirahat &amp; Lanjut Hari Berikutnya</button>
+      </div>
+    </div>
 
     <!-- Modal Menu Kelola Warkop -->
     <div id="menu-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">

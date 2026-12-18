@@ -36,9 +36,10 @@ function createSignTexture(text, bgColor, textColor, borderColor = '#f6c469') {
 }
 
 export class WarkopWorld {
-  constructor(scene, upgradeManager) {
+  constructor(scene, upgradeManager, expansionManager = null) {
     this.scene = scene;
     this.upgradeManager = upgradeManager;
+    this.expansionManager = expansionManager;
     this.quality = 'medium';
 
     // Grup utama
@@ -62,15 +63,20 @@ export class WarkopWorld {
     this.streetLampLights = [];
     this.warkopLights = [];
     this.neonSignMat = null;
+    this.openSignMat = null;
     this.vehicles = [];
     this.lodObjects = [];
+    this.envColliders = [];
     this.colliders = []; // { minX, maxX, minZ, maxZ, floor?: 0 | 1 | 'all' }
     this.roofFadeMeshes = [];
     this.floor2FadeMeshes = [];
     this.steamPuffs = [];
     this.stairInfo = null;
     this.frontZ = 4.6;
+    this.frontWidth = 18.6;
     this.wallHeight = 3.45;
+    this.isShopOpen = true;
+    this.isRestTime = false;
 
     // Pool geometri & material statis untuk mengurangi alokasi GPU dan draw-state
     this._unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -263,12 +269,19 @@ export class WarkopWorld {
     this._buildIndonesianHouse(-26, -4, 0xfef3c7, 0xb45309);
     this._buildIndonesianHouse(-24, 25, 0xd1fae5, 0x9a3412, Math.PI);
     this._buildIndonesianHouse(24, 25, 0xe0f2fe, 0x991b1b, Math.PI);
+    this.envColliders.push(
+      { minX: -30.0, maxX: -22.0, minZ: -7.5, maxZ: 0.4, floor: 'all' },
+      { minX: -28.0, maxX: -20.0, minZ: 20.6, maxZ: 28.5, floor: 'all' },
+      { minX: 20.0, maxX: 28.0, minZ: 20.6, maxZ: 28.5, floor: 'all' }
+    );
 
     // === MINIMARKET (seberang jalan) ===
     this._buildMinimarket(0, 25.5);
+    this.envColliders.push({ minX: -5.4, maxX: 5.4, minZ: 21.8, maxZ: 29.2, floor: 'all' });
 
-    // === WARUNG TETANGGA (kanan Warkop, diberi jarak lebih lega) ===
-    this._buildNeighborWarung(24.5, -3.0);
+    // === BANGKU TAMAN DESA ===
+    this._buildParkBench(-13.5, 21.8);
+    this._buildParkBench(13.5, 21.8);
 
     // === LAMPU JALAN ===
     const lampPositions = [
@@ -342,24 +355,95 @@ export class WarkopWorld {
     this.lodObjects.push({ group: g, maxDist: 52 });
   }
 
-  _buildNeighborWarung(x, z) {
+  _buildParkBench(x, z) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
-    this._addBox(g, 5.4, 2.8, 4.6, 0xbae6fd, 0, 1.4, 0);
-    // Atap genteng pelana untuk warung tetangga
-    const roofTex = getRoofTexture('#0284c7', 3, 2);
-    this._addBox(g, 3.25, 0.14, 5.2, 0xffffff, -1.42, 3.3, 0, { rotZ: 0.42, map: roofTex });
-    this._addBox(g, 3.25, 0.14, 5.2, 0xffffff, 1.42, 3.3, 0, { rotZ: -0.42, map: roofTex });
-    this._addBox(g, 0.24, 0.22, 5.3, 0x0f172a, 0, 3.92, 0);
-    const signTex = createSignTexture('TOKO SEMBAKO', '#0369a1', '#fef08a', '#ffffff');
-    const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.8, 0.85, 0.15),
-      new THREE.MeshStandardMaterial({ map: signTex })
-    );
-    sign.position.set(0, 3.35, 2.45);
-    g.add(sign);
+    this._addBox(g, 1.9, 0.08, 0.56, 0x92400e, 0, 0.44, 0);
+    this._addBox(g, 1.9, 0.42, 0.08, 0x78350f, 0, 0.72, 0.24);
+    this._addBox(g, 0.1, 0.44, 0.5, 0x334155, -0.78, 0.22, 0);
+    this._addBox(g, 0.1, 0.44, 0.5, 0x334155, 0.78, 0.22, 0);
     this.envGroup.add(g);
-    this.lodObjects.push({ group: g, maxDist: 44 });
+    this.envColliders.push({ minX: x - 1.0, maxX: x + 1.0, minZ: z - 0.35, maxZ: z + 0.35, floor: 0 });
+  }
+
+  _buildSideWarung(width, vip, roofTex) {
+    const sideLvl = this.expansionManager?.getSideWarungLevel?.() ?? 0;
+    const sx = width / 2 + (vip > 0 ? 8.8 : 6.6);
+    const sz = -2.2;
+    const g = new THREE.Group();
+    g.position.set(sx, 0, sz);
+
+    const wallColor = sideLvl === 0 ? 0xcbd5e1 : sideLvl >= 5 ? 0xfef3c7 : 0xbae6fd;
+    const trimColor = sideLvl === 0 ? 0x64748b : sideLvl >= 3 ? 0x0f766e : 0x0369a1;
+    const sideRoofTex = getRoofTexture(sideLvl === 0 ? '#64748b' : sideLvl >= 5 ? '#b45309' : '#0284c7', 3, 2);
+
+    // Bangunan utama Warung Samping
+    this._addBox(g, 5.4, 2.9, 4.8, wallColor, 0, 1.45, 0);
+    this._addBox(g, 3.3, 0.14, 5.4, 0xffffff, -1.42, 3.4, 0, { rotZ: 0.42, map: sideRoofTex });
+    this._addBox(g, 3.3, 0.14, 5.4, 0xffffff, 1.42, 3.4, 0, { rotZ: -0.42, map: sideRoofTex });
+    this._addBox(g, 0.24, 0.22, 5.5, 0x0f172a, 0, 4.02, 0);
+
+    // Etalase kaca / jendela depan warung samping
+    if (sideLvl === 0) {
+      // Masih tutup / dijual (rolling door tertutup)
+      this._addBox(g, 3.2, 2.0, 0.1, 0x475569, 0, 1.0, 2.42);
+    } else {
+      // Aktif buka dengan etalase & kanopi depan
+      this._addBox(g, 3.4, 1.15, 0.14, 0x7dd3fc, 0, 1.6, 2.42, { transparent: true, opacity: 0.5 });
+      this._addBox(g, 3.4, 0.92, 0.65, trimColor, 0, 0.46, 2.58);
+      this._addBox(g, 5.6, 0.12, 1.5, 0xffffff, 0, 2.65, 3.05, { rotX: 0.24, map: roofTex });
+      // Meja luar tambahan di level 3+
+      if (sideLvl >= 3) {
+        this._addBox(g, 1.4, 0.08, 0.9, 0x92400e, 0, 0.72, 3.85);
+        this._addBox(g, 0.45, 0.42, 0.45, 0xdc2626, -1.0, 0.21, 3.85);
+        this._addBox(g, 0.45, 0.42, 0.45, 0xdc2626, 1.0, 0.21, 3.85);
+      }
+    }
+
+    const signText = sideLvl === 0 ? 'DIJUAL • WARUNG SAMPING' : `WARUNG SAMPING Lv.${sideLvl}`;
+    const signBg = sideLvl === 0 ? '#7f1d1d' : sideLvl >= 5 ? '#065f46' : '#0369a1';
+    const signBorder = sideLvl === 0 ? '#fca5a5' : '#fde047';
+    const signTex = createSignTexture(signText, signBg, '#ffffff', signBorder);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.88, 0.16),
+      new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: sideLvl >= 5 ? 0x10b981 : sideLvl > 0 ? 0x0284c7 : 0x000000,
+        emissiveIntensity: sideLvl >= 5 ? 0.38 : sideLvl > 0 ? 0.16 : 0,
+      })
+    );
+    sign.position.set(0, 3.45, 2.55);
+    g.add(sign);
+
+    this.warkopGroup.add(g);
+    this.colliders.push({ minX: sx - 2.85, maxX: sx + 2.85, minZ: sz - 2.55, maxZ: sz + 2.75, floor: 'all' });
+    this.stations.warung_samping = {
+      id: 'warung_samping',
+      label: sideLvl === 0 ? 'Beli Warung Samping' : `Upgrade Warung Samping Lv.${sideLvl}`,
+      pos: new THREE.Vector3(sx, 0, sz + 2.95),
+      workPos: new THREE.Vector3(sx, 0, sz + 3.8),
+    };
+  }
+
+  setShopOpen(open) {
+    this.isShopOpen = !!open;
+    if (this.openSignMat) {
+      const nextTex = this.isShopOpen
+        ? createSignTexture('BUKA • OPEN', '#14532d', '#4ade80', '#22c55e')
+        : createSignTexture('TUTUP • CLOSED', '#7f1d1d', '#fca5a5', '#ef4444');
+      if (this.openSignMat.map) this.openSignMat.map.dispose();
+      this.openSignMat.map = nextTex;
+      this.openSignMat.emissive.setHex(this.isShopOpen ? 0x16a34a : 0xdc2626);
+      this.openSignMat.emissiveIntensity = 0.38;
+      this.openSignMat.needsUpdate = true;
+    }
+  }
+
+  advanceToNextDay() {
+    this.day += 1;
+    this.timeOfDay = 6.5;
+    this.isRestTime = false;
+    this._lastLightKey = '';
   }
 
   _buildStreetLamp(x, z) {
@@ -485,15 +569,16 @@ export class WarkopWorld {
     this.stations = {};
     this.ceilingFans = [];
     this.warkopLights = [];
-    this.colliders = [];
+    this.colliders = [...this.envColliders];
     this.roofFadeMeshes = [];
     this.floor2FadeMeshes = [];
     this.steamPuffs = [];
     this.stairInfo = null;
+    this.openSignMat = null;
 
     const tier = this.upgradeManager.getLevel('building_tier');
     const exp = this.upgradeManager.getLevel('area_expansion');
-    const floor2 = Math.max(1, this.upgradeManager.getLevel('second_floor'));
+    const floor2 = this.upgradeManager.getLevel('second_floor');
     const decor = this.upgradeManager.getLevel('interior_decor');
     const neon = this.upgradeManager.getLevel('neon_sign');
     const parking = this.upgradeManager.getLevel('parking_area');
@@ -507,6 +592,7 @@ export class WarkopWorld {
     const depth = frontZ - backZ;
     const centerZ = (frontZ + backZ) / 2;
     this.frontZ = frontZ;
+    this.frontWidth = width;
 
     // Lantai Warkop bertekstur realistis
     const floorTex =
@@ -689,6 +775,32 @@ export class WarkopWorld {
     signMesh.position.set(0, wallHeight + 0.78, frontZ + 0.25);
     this.warkopGroup.add(signMesh);
 
+    // Papan Interaktif BUKA / TUTUP tepat di depan pintu warung
+    const openSignPos = new THREE.Vector3(-3.3, 0, frontZ + 0.85);
+    this._addBox(this.warkopGroup, 0.12, 1.55, 0.12, 0x334155, openSignPos.x - 0.65, 0.78, openSignPos.z);
+    this._addBox(this.warkopGroup, 0.12, 1.55, 0.12, 0x334155, openSignPos.x + 0.65, 0.78, openSignPos.z);
+    const openTex = this.isShopOpen
+      ? createSignTexture('BUKA • OPEN', '#14532d', '#4ade80', '#22c55e')
+      : createSignTexture('TUTUP • CLOSED', '#7f1d1d', '#fca5a5', '#ef4444');
+    this.openSignMat = new THREE.MeshStandardMaterial({
+      map: openTex,
+      emissive: this.isShopOpen ? 0x16a34a : 0xdc2626,
+      emissiveIntensity: 0.38,
+    });
+    const openBoard = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.58, 0.1), this.openSignMat);
+    openBoard.position.set(openSignPos.x, 1.38, openSignPos.z);
+    this.warkopGroup.add(openBoard);
+    this.colliders.push({ minX: openSignPos.x - 0.82, maxX: openSignPos.x + 0.82, minZ: openSignPos.z - 0.22, maxZ: openSignPos.z + 0.22, floor: 0 });
+    this.stations.papan_buka = {
+      id: 'papan_buka',
+      label: 'Papan Buka / Tutup',
+      pos: openSignPos,
+      workPos: new THREE.Vector3(openSignPos.x, 0, openSignPos.z + 0.85),
+    };
+
+    // === WARUNG SAMPING (DAPAT DIBELI & DI-UPGRADE) ===
+    this._buildSideWarung(width, vip, roofTex);
+
     // === STASIUN KERJA WARKOP ===
     this._buildStations(tier);
 
@@ -768,134 +880,136 @@ export class WarkopWorld {
       this.colliders.push({ minX: vx - 2.4, maxX: vx + 2.4, minZ: 1.4, maxZ: 1.8 });
     }
 
-    // === LANTAI 2 & TANGGA NAIK ===
+    // === LANTAI 2 & TANGGA NAIK (HANYA DIBANGUN JIKA SUDAH UPGRADE second_floor) ===
     const y2 = wallHeight + 0.22;
-    const h2 = 3.15;
-    const stairX = width / 2 - 1.35;
-    const stairW = 1.9;
-    const stairMinX = stairX - stairW / 2;
-    const stairMaxX = stairX + stairW / 2;
-    const stairBottomZ = 1.8;
-    const stairTopZ = -5.6;
+    if (floor2 > 0) {
+      const h2 = 3.15;
+      const stairX = width / 2 - 1.35;
+      const stairW = 1.9;
+      const stairMinX = stairX - stairW / 2;
+      const stairMaxX = stairX + stairW / 2;
+      const stairBottomZ = 1.8;
+      const stairTopZ = -5.6;
 
-    this.stairInfo = {
-      centerX: stairX,
-      minX: stairMinX,
-      maxX: stairMaxX,
-      bottomZ: stairBottomZ,
-      topZ: stairTopZ,
-      topY: y2,
-      floor2Bounds: {
-        minX: -width / 2 + 0.45,
-        maxX: width / 2 - 0.45,
-        minZ: backZ + 0.45,
-        maxZ: frontZ - 0.45,
-      },
-    };
+      this.stairInfo = {
+        centerX: stairX,
+        minX: stairMinX,
+        maxX: stairMaxX,
+        bottomZ: stairBottomZ,
+        topZ: stairTopZ,
+        topY: y2,
+        floor2Bounds: {
+          minX: -width / 2 + 0.45,
+          maxX: width / 2 - 0.45,
+          minZ: backZ + 0.45,
+          maxZ: frontZ - 0.45,
+        },
+      };
 
-    // Dek lantai 2 berlubang rapi di area tangga (berubah transparan saat pemain ada di lantai 1 mode 3P)
-    const floor2Mat = new THREE.MeshStandardMaterial({
-      map: getWoodTexture('#8a522a', '#5f3416', 5, 4),
-      roughness: 0.78,
-      transparent: true,
-      opacity: 1.0,
-    });
-    const cutoutLeftX = stairMinX - 0.12;
-    const leftDeckW = cutoutLeftX - (-width / 2);
-    if (leftDeckW > 0.2) {
-      const leftDeck = new THREE.Mesh(new THREE.BoxGeometry(leftDeckW, 0.2, depth), floor2Mat);
-      leftDeck.position.set(-width / 2 + leftDeckW / 2, y2 - 0.1, centerZ);
-      leftDeck.receiveShadow = true;
-      this.warkopGroup.add(leftDeck);
-    }
-    const rightDeckW = width / 2 - cutoutLeftX;
-    const backLandingD = stairTopZ - backZ;
-    if (rightDeckW > 0.2 && backLandingD > 0.2) {
-      const backLanding = new THREE.Mesh(new THREE.BoxGeometry(rightDeckW, 0.2, backLandingD), floor2Mat);
-      backLanding.position.set(cutoutLeftX + rightDeckW / 2, y2 - 0.1, backZ + backLandingD / 2);
-      backLanding.receiveShadow = true;
-      this.warkopGroup.add(backLanding);
-    }
-    const frontLandingD = frontZ - (stairBottomZ + 0.35);
-    if (rightDeckW > 0.2 && frontLandingD > 0.2) {
-      const frontLanding = new THREE.Mesh(new THREE.BoxGeometry(rightDeckW, 0.2, frontLandingD), floor2Mat);
-      frontLanding.position.set(
-        cutoutLeftX + rightDeckW / 2,
-        y2 - 0.1,
-        stairBottomZ + 0.35 + frontLandingD / 2
+      // Dek lantai 2 berlubang rapi di area tangga (berubah transparan saat pemain ada di lantai 1 mode 3P)
+      const floor2Mat = new THREE.MeshStandardMaterial({
+        map: getWoodTexture('#8a522a', '#5f3416', 5, 4),
+        roughness: 0.78,
+        transparent: true,
+        opacity: 1.0,
+      });
+      const cutoutLeftX = stairMinX - 0.12;
+      const leftDeckW = cutoutLeftX - (-width / 2);
+      if (leftDeckW > 0.2) {
+        const leftDeck = new THREE.Mesh(new THREE.BoxGeometry(leftDeckW, 0.2, depth), floor2Mat);
+        leftDeck.position.set(-width / 2 + leftDeckW / 2, y2 - 0.1, centerZ);
+        leftDeck.receiveShadow = true;
+        this.warkopGroup.add(leftDeck);
+      }
+      const rightDeckW = width / 2 - cutoutLeftX;
+      const backLandingD = stairTopZ - backZ;
+      if (rightDeckW > 0.2 && backLandingD > 0.2) {
+        const backLanding = new THREE.Mesh(new THREE.BoxGeometry(rightDeckW, 0.2, backLandingD), floor2Mat);
+        backLanding.position.set(cutoutLeftX + rightDeckW / 2, y2 - 0.1, backZ + backLandingD / 2);
+        backLanding.receiveShadow = true;
+        this.warkopGroup.add(backLanding);
+      }
+      const frontLandingD = frontZ - (stairBottomZ + 0.35);
+      if (rightDeckW > 0.2 && frontLandingD > 0.2) {
+        const frontLanding = new THREE.Mesh(new THREE.BoxGeometry(rightDeckW, 0.2, frontLandingD), floor2Mat);
+        frontLanding.position.set(
+          cutoutLeftX + rightDeckW / 2,
+          y2 - 0.1,
+          stairBottomZ + 0.35 + frontLandingD / 2
+        );
+        frontLanding.receiveShadow = true;
+        this.warkopGroup.add(frontLanding);
+      }
+      this.floor2FadeMeshes.push(floor2Mat);
+
+      // Dinding belakang & samping lantai 2
+      this._addBox(this.warkopGroup, width, h2, 0.26, 0xffffff, 0, y2 + h2 / 2, backZ, { map: wallTex });
+      this._buildWindowedSideWall(leftX, backZ, frontZ, h2, wallTex, pillarColor, trimColor, true, y2);
+      this._buildWindowedSideWall(rightX, backZ, frontZ, h2, wallTex, pillarColor, trimColor, true, y2);
+      // Railing balkon depan lantai 2 + railing pengaman lubang tangga
+      this._addBox(this.warkopGroup, width, 0.98, 0.12, 0x1e293b, 0, y2 + 0.52, frontZ, {
+        transparent: true,
+        opacity: 0.72,
+      });
+      this._addBox(this.warkopGroup, 0.1, 0.95, stairBottomZ + 0.35 - stairTopZ, 0x78350f, cutoutLeftX, y2 + 0.48, (stairTopZ + stairBottomZ + 0.35) / 2);
+      this._addBox(this.warkopGroup, rightDeckW, 0.95, 0.1, 0x78350f, cutoutLeftX + rightDeckW / 2, y2 + 0.48, stairBottomZ + 0.35);
+      this._addBox(this.warkopGroup, 0.28, h2, 0.28, pillarColor, leftX, y2 + h2 / 2, frontZ);
+      this._addBox(this.warkopGroup, 0.28, h2, 0.28, pillarColor, rightX, y2 + h2 / 2, frontZ);
+
+      // Tangga kayu lebar 14 anak tangga yang bisa dinaiki langsung
+      const stepCount = 14;
+      const stepRun = (stairBottomZ - stairTopZ) / stepCount;
+      for (let s = 0; s < stepCount; s++) {
+        const sz = stairBottomZ - (s + 0.5) * stepRun;
+        const sy = ((s + 0.5) / stepCount) * y2;
+        this._addBox(this.warkopGroup, stairW, 0.22, stepRun + 0.06, 0x92400e, stairX, sy, sz);
+      }
+      // Pegangan tangga kiri & kanan + papan penunjuk "LANTAI 2"
+      const stairLen = Math.hypot(stairBottomZ - stairTopZ, y2);
+      const stairPitch = Math.atan2(y2, stairBottomZ - stairTopZ);
+      this._addBox(this.warkopGroup, 0.08, 0.1, stairLen, 0x334155, stairMinX + 0.06, y2 / 2 + 0.85, (stairBottomZ + stairTopZ) / 2, {
+        rotX: -stairPitch,
+      });
+      this._addBox(this.warkopGroup, 0.08, 0.1, stairLen, 0x334155, stairMaxX - 0.06, y2 / 2 + 0.85, (stairBottomZ + stairTopZ) / 2, {
+        rotX: -stairPitch,
+      });
+      const stairSignTex = createSignTexture('NAIK LANTAI 2', '#0f172a', '#fde047', '#f59e0b');
+      const stairSign = new THREE.Mesh(
+        new THREE.BoxGeometry(1.75, 0.45, 0.08),
+        new THREE.MeshStandardMaterial({ map: stairSignTex })
       );
-      frontLanding.receiveShadow = true;
-      this.warkopGroup.add(frontLanding);
+      stairSign.position.set(stairX, 2.55, stairBottomZ - 0.3);
+      this.warkopGroup.add(stairSign);
+
+      // Collider lantai 1 di kolong tangga & collider pengaman lubang tangga di lantai 2
+      this.colliders.push({
+        minX: stairMinX - 0.1,
+        maxX: stairMaxX + 0.1,
+        minZ: stairTopZ,
+        maxZ: stairBottomZ - 3.0,
+        floor: 0,
+        allowOnStair: true,
+      });
+      this.colliders.push({
+        minX: cutoutLeftX - 0.15,
+        maxX: cutoutLeftX + 0.15,
+        minZ: stairTopZ,
+        maxZ: stairBottomZ + 0.45,
+        floor: 1,
+        allowOnStair: true,
+      });
+      this.colliders.push({
+        minX: cutoutLeftX - 0.1,
+        maxX: width / 2,
+        minZ: stairBottomZ + 0.2,
+        maxZ: stairBottomZ + 0.5,
+        floor: 1,
+        allowOnStair: true,
+      });
+
+      // Atap pelana lantai 2
+      this._buildPitchedRoof(width, depth, y2 + h2, centerZ, roofTex, ridgeColor, trimColor, true);
     }
-    this.floor2FadeMeshes.push(floor2Mat);
-
-    // Dinding belakang & samping lantai 2
-    this._addBox(this.warkopGroup, width, h2, 0.26, 0xffffff, 0, y2 + h2 / 2, backZ, { map: wallTex });
-    this._buildWindowedSideWall(leftX, backZ, frontZ, h2, wallTex, pillarColor, trimColor, true, y2);
-    this._buildWindowedSideWall(rightX, backZ, frontZ, h2, wallTex, pillarColor, trimColor, true, y2);
-    // Railing balkon depan lantai 2 + railing pengaman lubang tangga
-    this._addBox(this.warkopGroup, width, 0.98, 0.12, 0x1e293b, 0, y2 + 0.52, frontZ, {
-      transparent: true,
-      opacity: 0.72,
-    });
-    this._addBox(this.warkopGroup, 0.1, 0.95, stairBottomZ + 0.35 - stairTopZ, 0x78350f, cutoutLeftX, y2 + 0.48, (stairTopZ + stairBottomZ + 0.35) / 2);
-    this._addBox(this.warkopGroup, rightDeckW, 0.95, 0.1, 0x78350f, cutoutLeftX + rightDeckW / 2, y2 + 0.48, stairBottomZ + 0.35);
-    this._addBox(this.warkopGroup, 0.28, h2, 0.28, pillarColor, leftX, y2 + h2 / 2, frontZ);
-    this._addBox(this.warkopGroup, 0.28, h2, 0.28, pillarColor, rightX, y2 + h2 / 2, frontZ);
-
-    // Tangga kayu lebar 14 anak tangga yang bisa dinaiki langsung
-    const stepCount = 14;
-    const stepRun = (stairBottomZ - stairTopZ) / stepCount;
-    for (let s = 0; s < stepCount; s++) {
-      const sz = stairBottomZ - (s + 0.5) * stepRun;
-      const sy = ((s + 0.5) / stepCount) * y2;
-      this._addBox(this.warkopGroup, stairW, 0.22, stepRun + 0.06, 0x92400e, stairX, sy, sz);
-    }
-    // Pegangan tangga kiri & kanan + papan penunjuk "LANTAI 2"
-    const stairLen = Math.hypot(stairBottomZ - stairTopZ, y2);
-    const stairPitch = Math.atan2(y2, stairBottomZ - stairTopZ);
-    this._addBox(this.warkopGroup, 0.08, 0.1, stairLen, 0x334155, stairMinX + 0.06, y2 / 2 + 0.85, (stairBottomZ + stairTopZ) / 2, {
-      rotX: -stairPitch,
-    });
-    this._addBox(this.warkopGroup, 0.08, 0.1, stairLen, 0x334155, stairMaxX - 0.06, y2 / 2 + 0.85, (stairBottomZ + stairTopZ) / 2, {
-      rotX: -stairPitch,
-    });
-    const stairSignTex = createSignTexture('NAIK LANTAI 2', '#0f172a', '#fde047', '#f59e0b');
-    const stairSign = new THREE.Mesh(
-      new THREE.BoxGeometry(1.75, 0.45, 0.08),
-      new THREE.MeshStandardMaterial({ map: stairSignTex })
-    );
-    stairSign.position.set(stairX, 2.55, stairBottomZ - 0.3);
-    this.warkopGroup.add(stairSign);
-
-    // Collider lantai 1 di kolong tangga & collider pengaman lubang tangga di lantai 2
-    this.colliders.push({
-      minX: stairMinX - 0.1,
-      maxX: stairMaxX + 0.1,
-      minZ: stairTopZ,
-      maxZ: stairBottomZ - 3.0,
-      floor: 0,
-      allowOnStair: true,
-    });
-    this.colliders.push({
-      minX: cutoutLeftX - 0.15,
-      maxX: cutoutLeftX + 0.15,
-      minZ: stairTopZ,
-      maxZ: stairBottomZ + 0.45,
-      floor: 1,
-      allowOnStair: true,
-    });
-    this.colliders.push({
-      minX: cutoutLeftX - 0.1,
-      maxX: width / 2,
-      minZ: stairBottomZ + 0.2,
-      maxZ: stairBottomZ + 0.5,
-      floor: 1,
-      allowOnStair: true,
-    });
-
-    // Atap pelana lantai 2
-    this._buildPitchedRoof(width, depth, y2 + h2, centerZ, roofTex, ridgeColor, trimColor, true);
 
     // === BANGUN MEJA & KURSI DINAMIS ===
     this._buildTables(width, vip, floor2, y2);
@@ -1506,13 +1620,15 @@ export class WarkopWorld {
   }
 
   update(dt, cameraPos, playerPos = null, cameraMode = 'third_person') {
-    // Siklus waktu santai (1 jam game ~= 32 detik real-time agar tidak terburu-buru)
-    this.timeOfDay += dt / 32.0;
-    let dayEnded = false;
-    if (this.timeOfDay >= 23.0) {
-      this.timeOfDay = 6.5;
-      this.day += 1;
-      dayEnded = true;
+    // Siklus waktu berhenti di jam 22:00 malam (waktunya istirahat & laporan harian)
+    let restTimeReached = false;
+    if (!this.isRestTime) {
+      this.timeOfDay += dt / 32.0;
+      if (this.timeOfDay >= 22.0) {
+        this.timeOfDay = 22.0;
+        this.isRestTime = true;
+        restTimeReached = true;
+      }
     }
 
     // Update cuaca dinamis
@@ -1535,14 +1651,13 @@ export class WarkopWorld {
     }
 
     // Transparansi atap & lantai 2 otomatis di mode 3P:
-    // - Atap atas transparan saat berada di dalam warkop (baik lantai 1 maupun lantai 2)
-    // - Dek lantai 2 transparan saat berada di lantai 1 agar tidak menutupi pandangan dari atas, dan solid penuh saat naik tangga/lantai 2!
-    const insideX = playerPos && Math.abs(playerPos.x) < 12.5;
+    const insideX = playerPos && Math.abs(playerPos.x) < (this.frontWidth / 2 || 9.3);
     const playerInside =
       cameraMode === 'third_person' &&
       playerPos &&
       insideX &&
-      playerPos.z < this.frontZ - 0.1;
+      playerPos.z < this.frontZ - 0.1 &&
+      playerPos.z > -10.5;
     const targetRoofOpacity = playerInside ? 0.18 : 1.0;
     for (const mat of this.roofFadeMeshes) {
       mat.opacity += (targetRoofOpacity - mat.opacity) * Math.min(1, dt * 8);
@@ -1595,7 +1710,7 @@ export class WarkopWorld {
       }
     }
 
-    return { dayEnded, passedVehicleType };
+    return { restTimeReached, passedVehicleType };
   }
 
   _updateLighting() {
