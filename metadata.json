@@ -1,0 +1,6 @@
+{
+  "name": "Warkop 3D",
+  "description": "Simulasi bisnis 3D membangun dan mengelola warung kopi Indonesia dari warung kecil hingga warkop modern.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
