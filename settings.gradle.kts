@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Warkop 3D"
+rootProject.name = "Kereta Teror"
 
 include(":app")

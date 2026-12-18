@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "501134769698",
+    "project_id": "my-spider-horor",
+    "storage_bucket": "my-spider-horor.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:501134769698:android:2ca7a588574abfdf4e947b",
+        "android_client_info": {
+          "package_name": "com.aistudio.warkop3d.xktmnp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCRlZIOH2G_Sr6YiNKg1IkR8iRWr8VTsgA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

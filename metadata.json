@@ -1,6 +1,6 @@
 {
-  "name": "Warkop 3D",
-  "description": "Simulasi bisnis 3D membangun dan mengelola warung kopi Indonesia dari warung kecil hingga warkop modern.",
+  "name": "Kereta Teror",
+  "description": "Game tembak-tembakan horor 3D bertahan hidup dan memburu monster kereta laba-laba di pulau terkutuk.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

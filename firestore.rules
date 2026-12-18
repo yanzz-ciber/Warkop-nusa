@@ -1,0 +1,178 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidRoom(data) {
+      return data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.roomCode is string && data.roomCode.size() >= 3 && data.roomCode.size() <= 16 &&
+             data.status in ['waiting', 'playing', 'victory', 'defeat'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string &&
+             data.hostUid in data.memberUids &&
+             data.trainT is number && data.trainT >= 0 && data.trainT <= 1 &&
+             data.trainThrottle is int && data.trainThrottle >= -1 && data.trainThrottle <= 2 &&
+             data.trainHp is number && data.trainHp >= 0 && data.trainHp <= 1000 &&
+             data.trainMaxHp is number && data.trainMaxHp >= 100 && data.trainMaxHp <= 1000 &&
+             data.scrap is int && data.scrap >= 0 && data.scrap <= 99999 &&
+             data.relicsCollected is int && data.relicsCollected >= 0 && data.relicsCollected <= 3 &&
+             data.relicMask is int && data.relicMask >= 0 && data.relicMask <= 7 &&
+             data.monsterHp is number && data.monsterHp >= 0 && data.monsterHp <= 5000 &&
+             data.monsterMaxHp is number && data.monsterMaxHp >= 100 && data.monsterMaxHp <= 5000 &&
+             data.monsterX is number && data.monsterX >= -200 && data.monsterX <= 200 &&
+             data.monsterZ is number && data.monsterZ >= -200 && data.monsterZ <= 200 &&
+             data.monsterYaw is number && data.monsterYaw >= -20 && data.monsterYaw <= 20 &&
+             data.monsterState in ['PATROL', 'CHASE', 'RETREAT', 'FINAL_BOSS', 'DEAD'] &&
+             data.pendingDamage is number && data.pendingDamage >= 0 && data.pendingDamage <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomPlayer(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.x is number && data.x >= -200 && data.x <= 200 &&
+             data.y is number && data.y >= -20 && data.y <= 50 &&
+             data.z is number && data.z >= -200 && data.z <= 200 &&
+             data.yaw is number && data.yaw >= -20 && data.yaw <= 20 &&
+             data.mode in ['FOOT', 'TURRET'] &&
+             data.weapon in ['rifle', 'shotgun', 'mg', 'rpg', 'flame'] &&
+             data.hp is number && data.hp >= 0 && data.hp <= 200 &&
+             data.shooting is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (
+        request.auth.uid in existing().memberUids ||
+        ((existing().status == 'waiting' || existing().status == 'playing') && existing().memberUids.size() < 4)
+      );
+
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       incoming().keys().hasAll([
+                         'hostUid', 'roomCode', 'status', 'memberUids', 'trainT', 'trainThrottle',
+                         'trainHp', 'trainMaxHp', 'scrap', 'relicsCollected', 'relicMask',
+                         'monsterHp', 'monsterMaxHp', 'monsterX', 'monsterZ', 'monsterYaw',
+                         'monsterState', 'pendingDamage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostUid', 'roomCode', 'status', 'memberUids', 'trainT', 'trainThrottle',
+                         'trainHp', 'trainMaxHp', 'scrap', 'relicsCollected', 'relicMask',
+                         'monsterHp', 'monsterMaxHp', 'monsterX', 'monsterZ', 'monsterYaw',
+                         'monsterState', 'pendingDamage', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().status == 'waiting' &&
+                       isValidRoom(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(roomId) &&
+                       isValidRoom(incoming()) &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status != 'victory' &&
+                       existing().status != 'defeat' &&
+                       (
+                         // Action: Join open room
+                         (
+                           (existing().status == 'waiting' || existing().status == 'playing') &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 4 &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                         ) ||
+                         // Action: Host full room & boss sync
+                         (
+                           request.auth.uid == existing().hostUid &&
+                           incoming().memberUids.hasAll([existing().hostUid]) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'memberUids', 'trainT', 'trainThrottle', 'trainHp', 'trainMaxHp',
+                             'scrap', 'relicsCollected', 'relicMask', 'monsterHp', 'monsterMaxHp',
+                             'monsterX', 'monsterZ', 'monsterYaw', 'monsterState', 'pendingDamage', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action: Teammate co-op combat / throttle / scrap / relic contribution
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'trainThrottle', 'scrap', 'relicsCollected', 'relicMask',
+                             'pendingDamage', 'trainHp', 'monsterState', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostUid == request.auth.uid;
+
+      match /players/{playerId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(playerId) && (
+          request.auth.uid == playerId ||
+          request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids
+        );
+
+        allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(playerId) &&
+                         request.auth.uid == playerId &&
+                         incoming().keys().hasAll([
+                           'userId', 'roomId', 'displayName', 'x', 'y', 'z', 'yaw',
+                           'mode', 'weapon', 'hp', 'shooting', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'roomId', 'displayName', 'x', 'y', 'z', 'yaw',
+                           'mode', 'weapon', 'hp', 'shooting', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().roomId == roomId &&
+                         isValidRoomPlayer(incoming()) &&
+                         exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(roomId) &&
+                         isValidId(playerId) &&
+                         request.auth.uid == playerId &&
+                         incoming().userId == existing().userId &&
+                         incoming().roomId == existing().roomId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidRoomPlayer(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'x', 'y', 'z', 'yaw', 'mode', 'weapon',
+                           'hp', 'shooting', 'updatedAt'
+                         ]) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+
+        allow delete: if isSignedIn() && isValidId(roomId) && isValidId(playerId) && request.auth.uid == playerId;
+      }
+    }
+  }
+}

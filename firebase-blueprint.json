@@ -1,0 +1,71 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Multiplayer co-op survival room for Kereta Teror 3D.",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string", "description": "Firebase Auth UID of the room host." },
+        "roomCode": { "type": "string", "description": "Join code displayed to teammates." },
+        "status": { "type": "string", "enum": ["waiting", "playing", "victory", "defeat"] },
+        "memberUids": { "type": "array", "description": "Bounded list of up to 4 member UIDs." },
+        "trainT": { "type": "number", "description": "Normalized train position on track [0..1]." },
+        "trainThrottle": { "type": "integer", "description": "Train throttle lever (-1..2)." },
+        "trainHp": { "type": "number", "description": "Current train hull HP." },
+        "trainMaxHp": { "type": "number", "description": "Maximum train hull HP." },
+        "scrap": { "type": "integer", "description": "Shared team scrap count." },
+        "relicsCollected": { "type": "integer", "description": "Collected cursed eggs count (0..3)." },
+        "relicMask": { "type": "integer", "description": "Bitmask of collected eggs (0..7)." },
+        "monsterHp": { "type": "number", "description": "Current Charles spider-train HP." },
+        "monsterMaxHp": { "type": "number", "description": "Max Charles spider-train HP." },
+        "monsterX": { "type": "number", "description": "Monster world X coordinate." },
+        "monsterZ": { "type": "number", "description": "Monster world Z coordinate." },
+        "monsterYaw": { "type": "number", "description": "Monster world facing yaw." },
+        "monsterState": { "type": "string", "enum": ["PATROL", "CHASE", "RETREAT", "FINAL_BOSS", "DEAD"] },
+        "pendingDamage": { "type": "number", "description": "Cumulative teammate damage counter applied to Charles." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "hostUid", "roomCode", "status", "memberUids", "trainT", "trainThrottle",
+        "trainHp", "trainMaxHp", "scrap", "relicsCollected", "relicMask",
+        "monsterHp", "monsterMaxHp", "monsterX", "monsterZ", "monsterYaw",
+        "monsterState", "pendingDamage", "createdAt", "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Live position, weapon, and combat state of a player inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the player." },
+        "roomId": { "type": "string", "description": "Parent room ID." },
+        "displayName": { "type": "string", "description": "Player display name." },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "mode": { "type": "string", "enum": ["FOOT", "TURRET"] },
+        "weapon": { "type": "string", "enum": ["rifle", "shotgun", "mg", "rpg", "flame"] },
+        "hp": { "type": "number" },
+        "shooting": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "roomId", "displayName", "x", "y", "z", "yaw",
+        "mode", "weapon", "hp", "shooting", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Co-op multiplayer game sessions."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Per-player live transform and weapon telemetry inside a room."
+    }
+  }
+}

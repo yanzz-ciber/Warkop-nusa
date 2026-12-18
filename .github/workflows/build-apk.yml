@@ -1,4 +1,4 @@
-name: Build Warkop 3D APK
+name: Build Kereta Teror 3D APK
 
 on:
   push:
@@ -52,17 +52,17 @@ jobs:
               || true
           fi
 
-      - name: Build Warkop 3D APK
+      - name: Build Kereta Teror 3D APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Copy APK with friendly filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk Warkop-3D.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Kereta-Teror-3D.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Warkop-3D-APK
-          path: Warkop-3D.apk
+          name: Kereta-Teror-3D-APK
+          path: Kereta-Teror-3D.apk
           retention-days: 30
 
       - name: Publish Direct APK Download to GitHub Releases
@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
-          gh release create "$TAG" Warkop-3D.apk \
+          gh release create "$TAG" Kereta-Teror-3D.apk \
             --latest \
-            --title "Warkop 3D APK v1.0.${{ github.run_number }}" \
-            --notes "Ketuk file Warkop-3D.apk di bawah untuk mengunduh langsung dan memasang game di HP Android."
+            --title "Kereta Teror 3D APK v1.0.${{ github.run_number }}" \
+            --notes "Ketuk file Kereta-Teror-3D.apk di bawah untuk mengunduh langsung dan memasang game di HP Android."

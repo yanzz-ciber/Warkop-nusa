@@ -1,11 +1,11 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color as AndroidColor
-import android.media.AudioManager
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -48,13 +48,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -62,34 +65,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.multiplayer.AuthScreen
+import com.example.multiplayer.MultiplayerRepository
+import com.example.multiplayer.MultiplayerViewModel
+import com.example.multiplayer.authStateFlow
+import com.example.multiplayer.signOutUserSession
 import com.example.ui.theme.MyApplicationTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
-import java.util.Locale
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
-  private var tts: TextToSpeech? = null
-  private var ttsReady = false
-
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    tts =
-      TextToSpeech(this) { status ->
-        if (status == TextToSpeech.SUCCESS) {
-          val idLocale = Locale("id", "ID")
-          val res = tts?.setLanguage(idLocale)
-          if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts?.language = Locale.getDefault()
-          }
-          tts?.setSpeechRate(0.96f)
-          tts?.setPitch(1.06f)
-          ttsReady = true
-        }
-      }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -97,32 +97,62 @@ class MainActivity : ComponentActivity() {
     )
     setContent {
       MyApplicationTheme(darkTheme = true, dynamicColor = false) {
-        WarkopGameHost(
-          onSpeak = { text, vol ->
-            if (ttsReady && text.isNotBlank()) {
-              val clampedVol = vol.coerceIn(0f, 1f)
-              val params = Bundle().apply {
-                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, clampedVol)
-                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-              }
-              tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "npc_${System.currentTimeMillis()}")
-            }
-          },
-          onExitApp = { finish() },
-        )
+        KeretaTerorApp(onExitApp = { finish() })
       }
     }
   }
+}
 
-  override fun onDestroy() {
-    tts?.stop()
-    tts?.shutdown()
-    tts = null
-    super.onDestroy()
+@Composable
+fun KeretaTerorApp(onExitApp: () -> Unit) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val currentUser by Firebase.auth.authStateFlow().collectAsStateWithLifecycle(
+    initialValue = Firebase.auth.currentUser
+  )
+
+  val user = currentUser
+  if (user == null) {
+    AuthScreen(onAuthSuccess = {})
+  } else {
+    key(user.uid) {
+      val viewModel: MultiplayerViewModel =
+        viewModel(
+          key = user.uid,
+          factory =
+            viewModelFactory {
+              initializer {
+                val appCtx = context.applicationContext
+                val dbId = appCtx.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                val repo = MultiplayerRepository(db)
+                val name =
+                  user.displayName?.takeIf { it.isNotBlank() }
+                    ?: user.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+                    ?: "Pemburu"
+                MultiplayerViewModel(
+                  repository = repo,
+                  currentUserId = user.uid,
+                  displayName = name,
+                )
+              }
+            },
+        )
+
+      KeretaTerorHost(
+        viewModel = viewModel,
+        onSignOut = {
+          viewModel.leaveRoom()
+          signOutUserSession(credentialManager, scope)
+        },
+        onExitApp = onExitApp,
+      )
+    }
   }
 }
 
-private class WarkopAssetWebViewClient(
+private class GameAssetWebViewClient(
   private val context: Context,
   private val onPageLoaded: () -> Unit,
   private val onLoadError: (String) -> Unit,
@@ -137,12 +167,13 @@ private class WarkopAssetWebViewClient(
 
     val rawPath = url.path?.trimStart('/') ?: ""
     val normalized = rawPath.removePrefix("assets/")
-    val cleanPath = if (normalized.isEmpty()) "warkop/index.html" else normalized
+    val cleanPath = if (normalized.isEmpty()) "kereta_teror/index.html" else normalized
     if (cleanPath.contains("..")) return null
 
-    val isStaticMedia = cleanPath.endsWith(".mp3", ignoreCase = true) ||
-      cleanPath.endsWith(".png", ignoreCase = true) ||
-      cleanPath.endsWith(".jpg", ignoreCase = true)
+    val isStaticMedia =
+      cleanPath.endsWith(".mp3", ignoreCase = true) ||
+        cleanPath.endsWith(".png", ignoreCase = true) ||
+        cleanPath.endsWith(".jpg", ignoreCase = true)
     val headers =
       mapOf(
         "Access-Control-Allow-Origin" to "*",
@@ -198,14 +229,15 @@ private class WarkopAssetWebViewClient(
     }
 }
 
-private class WarkopJsBridge(
+private class GameJsBridge(
   private val context: Context,
   private val hostView: View,
-  private val onSpeak: (String, Float) -> Unit,
+  private val viewModel: MultiplayerViewModel,
+  private val onSignOut: () -> Unit,
   private val onReady: () -> Unit,
 ) {
   private val saveFile: File
-    get() = File(context.filesDir, "warkop_3d_save.json")
+    get() = File(context.filesDir, "kereta_teror_save.json")
 
   @JavascriptInterface
   fun hapticTap() {
@@ -213,18 +245,13 @@ private class WarkopJsBridge(
   }
 
   @JavascriptInterface
+  fun hapticHeavy() {
+    hostView.post { hostView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+  }
+
+  @JavascriptInterface
   fun onGameReady() {
     hostView.post { onReady() }
-  }
-
-  @JavascriptInterface
-  fun speakIndonesian(text: String) {
-    hostView.post { onSpeak(text, 1.0f) }
-  }
-
-  @JavascriptInterface
-  fun speakIndonesianWithVolume(text: String, volume: Float) {
-    hostView.post { onSpeak(text, volume) }
   }
 
   @JavascriptInterface
@@ -252,19 +279,87 @@ private class WarkopJsBridge(
       if (saveFile.exists()) saveFile.delete()
     } catch (_: Exception) {}
   }
+
+  @JavascriptInterface
+  fun getMultiplayerStateJson(): String = viewModel.multiplayerJsonFlow.value
+
+  @JavascriptInterface
+  fun createCoopRoom() {
+    hostView.post { viewModel.createRoom() }
+  }
+
+  @JavascriptInterface
+  fun joinCoopRoom(code: String) {
+    hostView.post { viewModel.joinRoom(code) }
+  }
+
+  @JavascriptInterface
+  fun startCoopRoom() {
+    hostView.post { viewModel.startMatch() }
+  }
+
+  @JavascriptInterface
+  fun leaveCoopRoom() {
+    hostView.post { viewModel.leaveRoom() }
+  }
+
+  @JavascriptInterface
+  fun pushSelfPlayerJson(json: String) {
+    hostView.post { viewModel.syncSelfFromJson(json) }
+  }
+
+  @JavascriptInterface
+  fun pushHostWorldJson(json: String) {
+    hostView.post { viewModel.syncHostWorldFromJson(json) }
+  }
+
+  @JavascriptInterface
+  fun pushCoopActionJson(json: String) {
+    hostView.post { viewModel.syncGuestActionFromJson(json) }
+  }
+
+  @JavascriptInterface
+  fun copyRoomCode(code: String) {
+    hostView.post {
+      val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      cm?.setPrimaryClip(ClipData.newPlainText("Kode Room Kereta Teror", code))
+    }
+  }
+
+  @JavascriptInterface
+  fun signOutUser() {
+    hostView.post { onSignOut() }
+  }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
+fun KeretaTerorHost(
+  viewModel: MultiplayerViewModel,
+  onSignOut: () -> Unit,
+  onExitApp: () -> Unit,
+) {
   var isGameReady by remember { mutableStateOf(false) }
   var loadError by remember { mutableStateOf<String?>(null) }
   var showExitDialog by remember { mutableStateOf(false) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
+  val multiplayerJson by viewModel.multiplayerJsonFlow.collectAsStateWithLifecycle()
+
   LaunchedEffect(Unit) {
     kotlinx.coroutines.delay(2500)
     isGameReady = true
+  }
+
+  LaunchedEffect(webViewRef, isGameReady, multiplayerJson) {
+    val wv = webViewRef
+    if (wv != null && isGameReady) {
+      val quoted = JSONObject.quote(multiplayerJson)
+      wv.evaluateJavascript(
+        "window.__onMultiplayerState && window.__onMultiplayerState($quoted);",
+        null,
+      )
+    }
   }
 
   val safePadding = WindowInsets.safeDrawing.asPaddingValues()
@@ -278,7 +373,9 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
   BackHandler {
     val wv = webViewRef
     if (wv != null) {
-      wv.evaluateJavascript("(function(){return window.__onAndroidBack ? window.__onAndroidBack() : 'exit';})()") { result ->
+      wv.evaluateJavascript(
+        "(function(){return window.__onAndroidBack ? window.__onAndroidBack() : 'exit';})()"
+      ) { result ->
         if (result == null || !result.contains("handled")) {
           showExitDialog = true
         }
@@ -310,9 +407,9 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
     onDispose {}
   }
 
-  Box(modifier = Modifier.fillMaxSize().background(Color(0xFF1A0F0A))) {
+  Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0607))) {
     AndroidView(
-      modifier = Modifier.fillMaxSize().testTag("warkop_webview"),
+      modifier = Modifier.fillMaxSize().testTag("game_webview"),
       factory = { ctx ->
         WebView(ctx).apply {
           layoutParams =
@@ -320,7 +417,7 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
               ViewGroup.LayoutParams.MATCH_PARENT,
               ViewGroup.LayoutParams.MATCH_PARENT,
             )
-          setBackgroundColor(AndroidColor.parseColor("#2B1810"))
+          setBackgroundColor(AndroidColor.parseColor("#0E0607"))
           setLayerType(View.LAYER_TYPE_HARDWARE, null)
           isFocusable = true
           isFocusableInTouchMode = true
@@ -348,7 +445,7 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
               override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 if (consoleMessage != null) {
                   Log.d(
-                    "WarkopWebView",
+                    "KeretaTerorWebView",
                     "${consoleMessage.messageLevel()}: ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})",
                   )
                 }
@@ -357,27 +454,39 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
             }
 
           webViewClient =
-            WarkopAssetWebViewClient(
+            GameAssetWebViewClient(
               context = ctx,
               onPageLoaded = {
                 evaluateJavascript(
                   "window.__setSafeInsets && window.__setSafeInsets($safeTopDp,$safeBottomDp,$safeLeftDp,$safeRightDp);",
                   null,
                 )
+                val quoted = JSONObject.quote(viewModel.multiplayerJsonFlow.value)
+                evaluateJavascript(
+                  "window.__onMultiplayerState && window.__onMultiplayerState($quoted);",
+                  null,
+                )
               },
               onLoadError = { err ->
-                Log.e("WarkopWebView", "Main frame load error: $err")
+                Log.e("KeretaTerorWebView", "Main frame load error: $err")
                 loadError = err
                 isGameReady = true
               },
             )
 
           addJavascriptInterface(
-            WarkopJsBridge(ctx, this, onSpeak) { isGameReady = true },
+            GameJsBridge(
+              context = ctx,
+              hostView = this,
+              viewModel = viewModel,
+              onSignOut = onSignOut,
+            ) {
+              isGameReady = true
+            },
             "AndroidBridge",
           )
 
-          loadUrl("https://appassets.androidplatform.net/assets/warkop/index.html")
+          loadUrl("https://appassets.androidplatform.net/assets/kereta_teror/index.html")
           webViewRef = this
         }
       },
@@ -389,12 +498,12 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
 
     if (loadError != null) {
       Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF2B1810)).padding(24.dp),
+        modifier = Modifier.fillMaxSize().background(Color(0xFF140708)).padding(24.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(
           text = "Gagal memuat tampilan game: $loadError",
-          color = Color(0xFFF6C469),
+          color = Color(0xFFFF6B5B),
           fontSize = 15.sp,
         )
       }
@@ -406,7 +515,7 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
           Modifier.fillMaxSize()
             .background(
               Brush.verticalGradient(
-                colors = listOf(Color(0xFF2B1810), Color(0xFF160B07))
+                colors = listOf(Color(0xFF1C090B), Color(0xFF0A0405))
               )
             )
             .padding(24.dp),
@@ -417,23 +526,23 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
           verticalArrangement = Arrangement.Center,
         ) {
           Text(
-            text = "WARKOP 3D INDONESIA",
-            color = Color(0xFFF6C469),
-            fontSize = 24.sp,
+            text = "KERETA TEROR 3D",
+            color = Color(0xFFFF4B3E),
+            fontSize = 26.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.5.sp,
+            letterSpacing = 2.sp,
           )
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            text = "Menyiapkan dunia 3D & menyeduh kopi...",
-            color = Color(0xFFE7D4C0),
+            text = "Menyiapkan rel berhantu & senjata kereta...",
+            color = Color(0xFFE7D0CC),
             fontSize = 14.sp,
           )
           Spacer(modifier = Modifier.height(24.dp))
           CircularProgressIndicator(
             modifier = Modifier.size(40.dp),
-            color = Color(0xFFF6C469),
-            trackColor = Color(0xFF4A2E20),
+            color = Color(0xFFFF4B3E),
+            trackColor = Color(0xFF3E181A),
           )
         }
       }
@@ -443,13 +552,13 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
   if (showExitDialog) {
     AlertDialog(
       onDismissRequest = { showExitDialog = false },
-      containerColor = Color(0xFF291811),
-      titleContentColor = Color(0xFFF6C469),
-      textContentColor = Color(0xFFEAD9C8),
-      title = { Text("Keluar dari Warkop 3D?", fontWeight = FontWeight.Bold) },
+      containerColor = Color(0xFF1E0D0E),
+      titleContentColor = Color(0xFFFF6A5E),
+      textContentColor = Color(0xFFEAD7D4),
+      title = { Text("Keluar dari Kereta Teror?", fontWeight = FontWeight.Bold) },
       text = {
         Text(
-          "Progres usaha warkop akan disimpan otomatis sebelum menutup permainan.",
+          "Progres berburu, senjata, dan rongsokan akan disimpan otomatis sebelum menutup permainan.",
           style = MaterialTheme.typography.bodyMedium,
         )
       },
@@ -466,7 +575,7 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
           },
           modifier = Modifier.testTag("confirm_exit_button"),
         ) {
-          Text("Simpan & Keluar", color = Color(0xFFF6C469), fontWeight = FontWeight.Bold)
+          Text("Simpan & Keluar", color = Color(0xFFFF6A5E), fontWeight = FontWeight.Bold)
         }
       },
       dismissButton = {
@@ -474,7 +583,7 @@ fun WarkopGameHost(onSpeak: (String, Float) -> Unit, onExitApp: () -> Unit) {
           onClick = { showExitDialog = false },
           modifier = Modifier.testTag("cancel_exit_button"),
         ) {
-          Text("Lanjut Main", color = Color(0xFFD0BFB0))
+          Text("Lanjut Main", color = Color(0xFFCBB8B5))
         }
       },
     )
